@@ -60,8 +60,11 @@ export async function localPage(
   } else {
     const mount = mountFor(roots, cid);
     if (!mount) throw Error('挂载已移除');
-    if ((await mount.handle.queryPermission({ mode: 'read' })) !== 'granted')
-      throw new DOMException('需要重新授权', 'NotAllowedError');
+    const permission = await mount.handle.queryPermission({ mode: 'read' });
+    if (permission !== 'granted')
+      throw new Error(
+        `queryPermission({ mode: "read" }) = ${permission}，请重新授权。`,
+      );
     let dir: FileSystemDirectoryHandle = mount.handle;
     let key = mount.cid;
     path.push({ cid: key, name: mount.name });

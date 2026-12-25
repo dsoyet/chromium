@@ -9,14 +9,17 @@ bun install
 bun run dev
 ```
 
-WXT 自动加载开发扩展并用 App Mode 打开 115 文件页。首次使用请手动登录，再进入文件页。默认开发资料位于 `%LOCALAPPDATA%\Cloud115\Profiles\ChromiumDev`，下次启动会继续使用。退出时先关闭开发浏览器，再在终端按 Ctrl+C。
+运行前请先正常退出 115 浏览器，包括后台进程。检测到已有 115 进程时，WXT 会提示关闭并停止启动。退出开发时先关闭浏览器，再在终端按 Ctrl+C。
+
+WXT 使用 `%LOCALAPPDATA%\115Chrome\User Data` 下最近使用的 Profile，自动加载开发扩展并以 App Mode 打开 115 文件页。未记录最近使用的 Profile 时使用 `Default`。指定的目录必须已存在。开发扩展和本机 CDP 可以访问所选 Profile 的登录会话。
 
 启动前可按需设置以下环境变量。
 
 | 变量 | 用途 |
 | --- | --- |
 | `CLOUD115_BROWSER` | 指定 115 浏览器 exe 路径。默认在 LocalAppData 和 Program Files 下的 115Chrome、115Browser 目录查找。 |
-| `CLOUD115_DEV_PROFILE` | 指定独立的开发数据目录。请勿使用日常浏览器或旧项目的资料目录。 |
+| `CLOUD115_USER_DATA_DIR` | 指定包含 `Local State` 的 User Data 目录。未设置时仍接受旧变量 `CLOUD115_DEV_PROFILE`。 |
+| `CLOUD115_PROFILE_DIRECTORY` | 指定 User Data 下已有的 Profile 子目录名，例如 `Default` 或 `Profile 1`。 |
 | `CLOUD115_CDP_PORT` | 指定开发浏览器的本机调试端口，默认 9335。 |
 
 WXT 在 `127.0.0.1:3000` 提供热更新。可从 `http://127.0.0.1:9335/json/list` 查找调试目标。播放器内按 D 切换统计面板，按 V 切换 2D 和 SBS，长按左右键扫描，按 S 切换原生定位。
@@ -35,4 +38,12 @@ bun run zip
 
 在 115 浏览器扩展管理页开启开发者模式，选择“加载已解压的扩展程序”，指向 `.output/chrome-mv3`。也可解压 `.output/cloud115-0.4.3-chrome.zip` 后加载包含 `manifest.json` 的目录。正式扩展不需要开发服务器或 CDP。
 
-打开 `https://115.com/storage/allfiles` 进入统一 Explorer，或点击扩展图标打开独立页面。添加本地目录时，在扩展弹窗中确认选择。新安装默认关闭 PRG，需要时可在扩展选项中配置并启用。
+打开 `https://115.com/storage/allfiles` 进入统一 Explorer，或点击扩展图标打开独立页面。新安装默认关闭 PRG，需要时可在扩展选项中配置并启用。
+
+## 本地目录授权
+
+使用本地目录前，**必须在 115 浏览器中打开 `chrome://flags/#file-system-access-persistent-permission`，选择 `Enabled` 并重启浏览器**。
+
+独立页面可直接选择目录。嵌入式 Explorer 通过扩展小窗请求只读权限，返回目录句柄后立即关窗。挂载记录保存在 IndexedDB。
+
+首次选择目录时，浏览器可能只授予临时权限。若关窗后提示重新授权，可重启浏览器，点击扩展图标打开独立页面，进入原挂载并点击“重新授权”。浏览器询问授权期限时，选择“每次访问都允许”（Allow on every visit），再返回嵌入式 Explorer。

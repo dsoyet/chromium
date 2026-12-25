@@ -346,7 +346,7 @@ export default function App(props: {
                 <p role="alert">
                   {remote()
                     ? '未能读取当前目录。请在官方界面确认登录，或返回根目录。'
-                    : '无法读取本地目录，请重新授权或检查磁盘连接。'}
+                    : String(data.error)}
                 </p>
                 <div class="flex gap-2">
                   <Show when={!remote() && cid() !== ROOT}>

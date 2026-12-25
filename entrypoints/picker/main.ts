@@ -16,10 +16,9 @@ window.addEventListener('message', (e) => {
       const value = await pick(kind, handle);
       opener.postMessage({ value }, location.origin);
     } catch (error) {
-      opener.postMessage(
-        { error: error instanceof Error ? error.name : 'Error' },
-        location.origin,
-      );
+      const { name, message } =
+        error instanceof Error ? error : new Error(String(error));
+      opener.postMessage({ error: { name, message } }, location.origin);
     }
   };
 });

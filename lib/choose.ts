@@ -57,12 +57,21 @@ export async function choose(
       (e) => {
         if (e.source !== popup || e.origin !== location.origin) return;
         if (e.data === 'ready') {
-          popup.postMessage({ kind, handle }, location.origin);
+          try {
+            popup.postMessage({ kind, handle }, location.origin);
+          } catch (error) {
+            end();
+            reject(error);
+          }
           return;
         }
         end();
-        if (e.data.error) reject(new DOMException('选择失败', e.data.error));
-        else resolve(e.data.value);
+        if (e.data.error) {
+          const { name, message } = e.data.error;
+          reject(new DOMException(message, name));
+          return;
+        }
+        resolve(e.data.value);
       },
       { signal },
     );

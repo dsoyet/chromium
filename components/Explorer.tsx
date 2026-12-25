@@ -40,14 +40,7 @@ export default function Explorer(props: { url: Accessor<string> }) {
     try {
       await fn();
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return;
-      setError(
-        e instanceof DOMException && e.name === 'PopupBlockedError'
-          ? '请允许 Cloud115 打开授权窗口后重试。'
-          : e instanceof DOMException && e.name === 'NotAllowedError'
-            ? '没有只读权限，请重新授权。'
-            : '无法打开，请检查目录、磁盘连接和浏览器权限。',
-      );
+      setError(String(e));
     }
   }
   void run(async () => {
@@ -102,8 +95,10 @@ export default function Explorer(props: { url: Accessor<string> }) {
   }
   async function authorize(cid: string, retry: () => void) {
     const root = mountFor(roots(), cid);
-    if (!root || (await choose('authorize', root.handle)) !== 'granted') {
-      setError('未获只读权限，请检查浏览器设置。');
+    if (!root) throw new Error('挂载已移除');
+    const permission = await choose('authorize', root.handle);
+    if (permission !== 'granted') {
+      setError(`requestPermission({ mode: "read" }) = ${permission}`);
       return;
     }
     retry();
