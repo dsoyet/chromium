@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "cloud115",
+      "name": "Gallery",
       "dependencies": {
         "@babylonjs/core": "9.38.1",
         "@violentmonkey/dom": "2.2.1",

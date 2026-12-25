@@ -8,8 +8,8 @@ export default defineConfig({
   // Two dev servers would overwrite the same unpacked extension directory.
   dev: { server: { port: 3000, strictPort: true } },
   manifest: {
-    name: 'Cloud115',
-    action: { default_title: '打开 Cloud115 Explorer' },
+    name: 'Gallery',
+    action: { default_title: 'Open 115 Cloud Explorer' },
     minimum_chrome_version: '125',
     permissions: ['storage', 'alarms'],
     web_accessible_resources: [

@@ -1,8 +1,8 @@
 {
-  "name": "cloud115",
+  "name": "Gallery",
   "version": "0.4.3",
   "private": true,
-  "description": "Windows 资源管理器风格的 115 网盘扩展",
+  "description": "Gallery Explorer for 115 Cloud",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
