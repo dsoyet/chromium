@@ -110,7 +110,11 @@ try {
           : '';
         return route.fulfill({
           body:
-            '<!doctype html><meta charset=utf-8><button id="upload" onclick="this.dataset.clicked=1">原生上传</button>' +
+            '<!doctype html><meta charset=utf-8>' +
+            (url.searchParams.has('normalize')
+              ? '<script>history.replaceState({}, "", "?cid=3")</script>'
+              : '') +
+            '<button id="upload" onclick="this.dataset.clicked=1">原生上传</button>' +
             frames,
           contentType: 'text/html; charset=utf-8',
         });
@@ -661,10 +665,26 @@ try {
     true,
   );
   await page.locator('#upload[data-clicked="1"]').waitFor();
+  await page.evaluate(() => {
+    history.replaceState({}, '', '?cid=2');
+    history.pushState({}, '', '?cid=3');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  assert.equal(await embeddedFrame.count(), 0);
+  await page.goto('https://115.com/storage/allfiles?cid=2');
+  await shell.getByRole('button', { name: '打开 Explorer' }).waitFor();
+  await page.locator('#upload').click();
   await shell
     .getByRole('button', { name: '打开 Explorer' })
     .dispatchEvent('click');
   await page.waitForURL(/cid=2$/);
+  await grid.waitFor();
+
+  await page.goto(
+    'https://115.com/storage/allfiles?normalize=1#gallery-official',
+  );
+  await page.waitForURL(/cid=3$/);
+  await shell.getByRole('button', { name: '打开 Explorer' }).click();
   await grid.waitFor();
 
   const workerClosed = worker.waitForEvent('close');

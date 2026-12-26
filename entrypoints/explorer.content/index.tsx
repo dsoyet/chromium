@@ -21,10 +21,19 @@ export default defineContentScript({
   matches: ['https://115.com/storage/*'],
   allFrames: true,
   world: 'ISOLATED',
-  runAt: 'document_idle',
+  runAt: 'document_start',
   cssInjectionMode: 'ui',
   async main(ctx) {
     instance.galleryUnmount?.();
+    // 115 can normalize the URL before the document finishes loading.
+    if (fileRoute(location.href) && location.hash === officialHash)
+      sessionStorage.setItem(officialHash, '1');
+    if (document.readyState === 'loading')
+      await new Promise<void>((resolve) =>
+        document.addEventListener('DOMContentLoaded', () => resolve(), {
+          once: true,
+        }),
+      );
     let mounted = false;
     let href = '';
     let frame: HTMLIFrameElement | undefined;
@@ -45,11 +54,14 @@ export default defineContentScript({
                 <button
                   class="open-explorer explorer-theme"
                   onClick={() => {
-                    history.replaceState(
-                      history.state,
-                      '',
-                      location.pathname + location.search,
-                    );
+                    sessionStorage.removeItem(officialHash);
+                    if (location.hash === officialHash)
+                      history.replaceState(
+                        history.state,
+                        '',
+                        location.pathname + location.search,
+                      );
+                    setOfficial(false);
                     sync();
                   }}
                 >
@@ -112,8 +124,11 @@ export default defineContentScript({
         else if (
           typeof data.official === 'string' &&
           /^\d+$/.test(data.official)
-        )
+        ) {
+          sessionStorage.setItem(officialHash, '1');
           location.assign(nativeFolder(data.official) + officialHash);
+          sync();
+        }
       };
       frame.contentWindow?.postMessage(
         { challenge: msg.challenge, url: location.href },
@@ -138,7 +153,9 @@ export default defineContentScript({
       if (!active) return;
       if (!mounted || href !== location.href) {
         href = location.href;
-        const hidden = location.hash === officialHash;
+        if (location.hash === officialHash)
+          sessionStorage.setItem(officialHash, '1');
+        const hidden = sessionStorage.getItem(officialHash) === '1';
         if (hidden) reset();
         setOfficial(hidden);
         if (!mounted) {
