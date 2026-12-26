@@ -1,6 +1,10 @@
-import { API, id, parsePage } from './model.ts';
+import { API, directoryUrl, id, parsePage } from './model.ts';
+
+export const fileTypes = { video: '4', image: '2', archive: '5' } as const;
+export type FileType = keyof typeof fileTypes;
 
 export type DriveCommand = { type: 'drive' } & (
+  | { action: 'byType'; cid: string; kind: FileType; offset: number }
   | { action: 'search'; cid: string; keyword: string; offset: number }
   | { action: 'mkdir'; cid: string; name: string }
   | { action: 'move' | 'copy'; id: string | string[]; cid: string }
@@ -108,6 +112,22 @@ export async function drive(cmd: DriveCommand, request = fetch) {
   const write = (path: string, form: Record<string, string>) =>
     send(new URL(path, API), form);
   switch (cmd.action) {
+    case 'byType': {
+      if (!Object.hasOwn(fileTypes, cmd.kind)) throw Error('Invalid file type');
+      const url = directoryUrl(checkedId(cmd.cid, true), cmd.offset, 1150);
+      url.searchParams.set('type', fileTypes[cmd.kind]);
+      const data = await send(url);
+      const page = parsePage(data);
+      if (
+        data.type !== Number(fileTypes[cmd.kind]) ||
+        data.offset !== cmd.offset ||
+        !Number.isSafeInteger(data.count) ||
+        data.count < cmd.offset + page.data.length ||
+        data.data.length !== page.data.length
+      )
+        throw Error('Invalid file type response');
+      return page;
+    }
     case 'search': {
       if (
         typeof cmd.keyword !== 'string' ||

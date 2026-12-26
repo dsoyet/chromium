@@ -1,6 +1,6 @@
 import { batchWrites } from './batch';
 import { flattenDirectory, type FlattenOptions } from './flatten';
-import { checkedName } from './drive';
+import { checkedName, fileTypes, type FileType } from './drive';
 import type { Command } from './backend';
 import { isFolder, type PageData, type FileItem } from './model';
 
@@ -73,19 +73,32 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         .map((d) => d.name)
         .join('/'),
   });
-  async function list(cid: string, keyword?: string, parentId?: string) {
+  async function list(
+    cid: string,
+    keyword?: string,
+    parentId?: string,
+    kind?: FileType,
+  ) {
     const entries: Item[] = [];
+    let total: number | undefined;
     while (true) {
       const offset = entries.length;
       const page = await request<PageData>(
-        keyword === undefined
-          ? { type: 'explorer:list', cid, offset, limit: 1150 }
-          : { type: 'drive', action: 'search', cid, keyword, offset },
+        kind
+          ? { type: 'drive', action: 'byType', cid, kind, offset }
+          : keyword === undefined
+            ? { type: 'explorer:list', cid, offset, limit: 1150 }
+            : { type: 'drive', action: 'search', cid, keyword, offset },
       );
       if (keyword === undefined && (page.path.at(-1)?.cid ?? '0') !== cid)
         throw Error('Directory ID mismatch');
       if (parentId !== undefined && (page.path.at(-2)?.cid ?? '0') !== parentId)
         throw Error('Directory parent changed');
+      if (kind) {
+        total ??= page.count;
+        if (page.count !== total || offset + page.data.length > total)
+          throw Error('File count changed');
+      }
       entries.push(...page.data.map(item));
       if (entries.length >= page.count) return entries;
       if (!page.data.length) throw Error('Incomplete listing');
@@ -274,15 +287,20 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         !options ||
         typeof options !== 'object' ||
         Array.isArray(options) ||
-        Object.entries(options).some(
-          ([key, value]) =>
-            !['dryRun', 'overwrite', 'raw'].includes(key) ||
-            typeof value !== 'boolean',
-        )
+        Object.entries(options).some(([key, value]) =>
+          key === 'type'
+            ? typeof value !== 'string' || !Object.hasOwn(fileTypes, value)
+            : !['dryRun', 'overwrite', 'raw', 'discardOthers'].includes(key) ||
+              typeof value !== 'boolean',
+        ) ||
+        (options.type !== undefined) !== (options.discardOthers === true)
       )
-        throw Error('Expected boolean dryRun, overwrite or raw options');
+        throw Error(
+          'Expected boolean dryRun, overwrite, raw or discardOthers. Use type video, image or archive with discardOthers: true',
+        );
       const target = await walk(path);
       const result = await flattenDirectory(target, options, {
+        byType: (id, kind) => list(id, undefined, undefined, kind),
         list: (id, parentId) => list(id, undefined, parentId),
         move,
         rename,

@@ -136,3 +136,87 @@ test('flatten preview reads 1151 files in two child pages', async () => {
   assert.equal(plan.moved, files.length);
   assert.deepEqual(calls, ['0/0', '1/0', '1/1150']);
 });
+
+test('typed flatten requires explicit consent and never recycles after a lost batch response', async () => {
+  const calls: string[] = [];
+  let moved = false;
+  const files = [
+    { fid: '4', cid: '2', n: 'b.jpg' },
+    { fid: '3', cid: '1', n: 'a.jpg' },
+  ];
+  const shell = createConsole(async <T>(cmd: Command) => {
+    if (cmd.type === 'drive') {
+      calls.push(cmd.action);
+      if (cmd.action === 'byType') {
+        assert.equal(cmd.kind, 'image');
+        return parsePage({
+          state: true,
+          count: 2,
+          data: files.slice(cmd.offset, cmd.offset + 1),
+        }) as T;
+      }
+      assert.equal(cmd.action, 'move');
+      assert.deepEqual(cmd.id, ['3', '4']);
+      moved = true;
+      throw Error('Disconnected');
+    }
+    assert.equal(cmd.type, 'explorer:list');
+    assert.equal(cmd.cid, '0');
+    calls.push('list');
+    return parsePage({
+      state: true,
+      data: [
+        { cid: '1', pid: '0', n: 'sub' },
+        ...(moved ? files.map((f) => ({ ...f, cid: '0' })) : []),
+      ],
+    }) as T;
+  });
+  await assert.rejects(shell.flatten({ type: 'image' }));
+  await assert.rejects(shell.flatten({ discardOthers: true }));
+  assert.deepEqual(calls, []);
+  const result = await shell.flatten({
+    type: 'image',
+    discardOthers: true,
+    raw: true,
+  });
+  assert.equal(result.failed, 2);
+  assert.equal(result.removed, 0);
+  assert.deepEqual(calls, ['list', 'byType', 'byType', 'move']);
+});
+
+test('typed flatten skips unrelated names and blocks cleanup on partial success', async () => {
+  const sub = { cid: '1', pid: '0', n: 'sub' };
+  const unrelated = { fid: '2', cid: '0', n: 'clip.mp4' };
+  const file = { fid: '3', cid: '1', n: 'clip.mp4' };
+  const writes: string[] = [];
+  let conflict = true;
+  const shell = createConsole(async <T>(cmd: Command) => {
+    if (cmd.type === 'drive') {
+      if (cmd.action === 'byType')
+        return parsePage({ state: true, data: [file] }) as T;
+      writes.push(cmd.action);
+      return true as T;
+    }
+    assert.equal(cmd.type, 'explorer:list');
+    assert.equal(cmd.cid, '0');
+    return parsePage({
+      state: true,
+      data: conflict ? [sub, unrelated] : [sub],
+    }) as T;
+  });
+  const options = {
+    type: 'video',
+    discardOthers: true,
+    overwrite: true,
+    raw: true,
+  } as const;
+  const skipped = await shell.flatten(options);
+  assert.equal(skipped.skipped, 1);
+  assert.equal(skipped.removed, 0);
+  assert.deepEqual(writes, []);
+  conflict = false;
+  const partial = await shell.flatten(options);
+  assert.equal(partial.failed, 1);
+  assert.equal(partial.removed, 0);
+  assert.deepEqual(writes, ['move']);
+});

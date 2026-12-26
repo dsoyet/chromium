@@ -173,6 +173,67 @@ async function testBatch(page: Page, worker: Worker) {
   console.log('PASS: batched copy, rename, move, recycle and partial copy');
 }
 
+async function testTyped(page: Page, worker: Worker) {
+  const mkdir = (name: string) =>
+    page.evaluate((n) => window.mkdir(n, { raw: true }), name);
+  const root = await mkdir('typed');
+  const a = await mkdir('typed/A');
+  const b = await mkdir('typed/B');
+  const deep = await mkdir('typed/A/deep');
+  await seed(page, root.id, 'keep.txt');
+  await seed(page, root.id, 'same.zip');
+  await seed(page, deep.id, 'same.zip');
+  await seed(page, a.id, 'one.zip');
+  await seed(page, b.id, 'two.zip');
+  await seed(page, b.id, 'clip.mp4');
+  await seed(page, deep.id, 'photo.jpg');
+  await page.evaluate(() => window.cd('typed'));
+  const ls = (name: string) =>
+    page.evaluate((n) => window.ls(n, { raw: true }), name);
+  const keep = (await ls('.')).find((e) => e.name === 'keep.txt')!;
+  const winner = (await ls('A/deep')).find((e) => e.name === 'same.zip')!;
+  const run = async (type: 'video' | 'image' | 'archive', dryRun: boolean) => {
+    const stop = await countCalls(worker);
+    try {
+      return await page.evaluate(
+        ({ type, dryRun }) =>
+          window.flatten({
+            type,
+            discardOthers: true,
+            overwrite: true,
+            dryRun,
+            raw: true,
+          }),
+        { type, dryRun },
+      );
+    } finally {
+      const calls = await stop();
+      console.log(type, dryRun ? 'preview' : 'extract', calls);
+      if (dryRun) assert.deepEqual(calls, { '/files': 2 });
+      else {
+        assert.equal(calls['/files/move'], 2);
+        assert.equal(calls['/rb/delete'], 2);
+      }
+    }
+  };
+  for (const type of ['video', 'image'] as const)
+    assert.equal((await run(type, true)).moved, 1);
+  const plan = await run('archive', true);
+  assert.deepEqual([plan.moved, plan.overwritten, plan.removed], [3, 1, 2]);
+  assert.deepEqual((await run('archive', false)).actions, plan.actions);
+  const files = await ls('.');
+  assert.deepEqual(files.map((e) => e.name).sort(), [
+    'keep.txt',
+    'one.zip',
+    'same.zip',
+    'two.zip',
+  ]);
+  assert.equal(files.find((e) => e.name === 'keep.txt')?.id, keep.id);
+  assert.equal(files.find((e) => e.name === 'same.zip')?.id, winner.id);
+  await page.evaluate(() => window.cd('..'));
+  console.log('PASS: typed flatten');
+}
+
 async function testFlatten(page: Page, worker: Worker, base: string) {
   const mkdir = (path: string) =>
     page.evaluate((name) => window.mkdir(name, { raw: true }), path);
@@ -414,6 +475,7 @@ try {
       );
     }
 
+    await testTyped(page, worker);
     await testFlatten(page, worker, dir);
     await testBatch(page, worker);
   } catch (error) {

@@ -18,6 +18,7 @@ description: 开发或审查 Gallery 的 115 网盘 API 时，采集官方 Web A
 | 操作 | 请求与响应 |
 | --- | --- |
 | 打开目录，在更多 → 高级功能切换每页数量并恢复 | GET /files，aid=1、cid、offset、limit、type=0、show_dir=1、fc_mix=1、natsort=1、count_folders=1、format=json、custom_order=0。实测 115 和 1150。返回 count、path、data。目录用 cid/pid，文件用 fid/cid，共用 n、pc、te，文件另有 s、sha、iv、ec、u。Gallery 保留显式 o=file_name、asc=1 和图库原页长以维持排序和翻页。 |
+| 更多 → 切换视频、图片、压缩包，再恢复全部 | GET /files 同目录参数，type 分别为 4、2、5，恢复为 0。三者均观察到 fid、cid 指向后代文件及其父目录，无子目录条目。仅按类型提取使用，默认 flatten 仍需父链和空目录。 |
 | 在上级目录搜索下级唯一名称 | GET /files/search，search_value、cid、offset、limit=50、aid=1、type=0、count_folders=1、resp_ver=0、format=json。count 和 data 含匹配的后代。未证实无关键词能完整列出所有层级、空目录和父链。flatten 仍逐目录读取并校验父链。选择目标时的 nf=1 目录列表不能代替完整扫描。 |
 | 新建目录 | POST /files/add，pid、cname，读取顶层 cid。 |
 | 复制到、选中两项移动 | POST /files/copy 或 /files/move，pid、format=json、fid[0] 起的索引字段。普通移动样本未带 conflict_policy，Gallery 额外保留 keep_both 防止并发冲突损失。每批 50 是客户端策略。 |
