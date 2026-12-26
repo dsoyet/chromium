@@ -161,7 +161,7 @@ export function parsePage(value: unknown): PageData {
   return {
     data,
     path,
-    count: Math.max(data.length, Number(response.count) || 0),
+    count: Math.max(response.data.length, Number(response.count) || 0),
   };
 }
 

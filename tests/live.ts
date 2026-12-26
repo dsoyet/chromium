@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium, type Page } from 'playwright';
+import { chromium, type Page, type Worker } from 'playwright';
 import { extension, galleryPage, galleryRunner } from '../scripts/runner';
 import type { createConsole } from '../lib/console';
 declare global {
@@ -7,8 +7,7 @@ declare global {
 }
 
 // Upload a synthetic file without adding upload permissions to Gallery.
-async function seed(page: Page, cid: string) {
-  const filename = 'gallery-fixture.txt';
+async function seed(page: Page, cid: string, filename = 'gallery-fixture.txt') {
   const blob = new Blob([crypto.randomUUID()]);
   const ticket = await page.evaluate(
     async ({ cid, filename, size }) => {
@@ -55,6 +54,95 @@ async function seed(page: Page, cid: string) {
   return filename;
 }
 
+async function testFlatten(page: Page, worker: Worker, base: string) {
+  const mkdir = (path: string) =>
+    page.evaluate((name) => window.mkdir(name, { raw: true }), path);
+  const ls = (path: string) =>
+    page.evaluate((name) => window.ls(name, { raw: true }), path);
+  const root = await mkdir('flat');
+  const a = await mkdir('flat/A');
+  const deep = await mkdir('flat/A/deep');
+  const filename = await seed(page, root.id);
+  await seed(page, deep.id);
+  const original = (await ls('flat')).find((e) => e.name === filename)!;
+  const first = (await ls('flat/A/deep'))[0]!;
+  assert.ok(original.id && first.id && original.id !== first.id);
+  await page.evaluate(() => window.cd('flat'));
+  const skipped = await page.evaluate(() => window.flatten({ raw: true }));
+  assert.equal(skipped.skipped, 1);
+  assert.equal(skipped.removed, 0);
+
+  // Reject only this synthetic file's move. Backup and restore use the real API.
+  await worker.evaluate((fid) => {
+    const send = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (
+        new URL(String(input)).pathname === '/files/move' &&
+        init?.body instanceof URLSearchParams &&
+        init.body.get('fid') === fid
+      ) {
+        globalThis.fetch = send;
+        return Response.json({ state: false, errno: 98765 });
+      }
+      return send(input, init);
+    };
+  }, first.id);
+  const failed = await page.evaluate(() =>
+    window.flatten({ overwrite: true, raw: true }),
+  );
+  assert.equal(failed.failed, 1);
+  assert.match(failed.actions[0]?.reason ?? '', /98765/);
+  assert.equal(failed.removed, 0);
+  assert.equal((await ls('A/deep'))[0]?.id, first.id);
+  assert.equal(
+    (await ls('.')).find((e) => e.name === filename)?.id,
+    original.id,
+  );
+
+  const b = await mkdir('B');
+  await seed(page, b.id);
+  const last = (await ls('B'))[0]!;
+  await seed(page, a.id, 'sibling.txt');
+  const unique = (await ls('A')).find((e) => e.name === 'sibling.txt')!;
+  await page.evaluate(() => window.cd('..'));
+  const target = '/' + base + '/flat';
+  const run = (dryRun: boolean) =>
+    page.evaluate(
+      ({ target, dryRun }) =>
+        window.flatten(target, { overwrite: true, dryRun, raw: true }),
+      { target, dryRun },
+    );
+  const preview = await run(true);
+  assert.equal(preview.moved, 3);
+  assert.equal(preview.overwritten, 2);
+  assert.equal(preview.removed, 3);
+  assert.deepEqual(
+    preview.actions
+      .filter((a) => a.action === 'overwrite')
+      .map((a) => [a.id, a.replacedId]),
+    [
+      [first.id, original.id],
+      [last.id, first.id],
+    ],
+  );
+  assert.equal((await ls('flat/A/deep'))[0]?.id, first.id);
+  assert.equal(
+    (await ls('flat')).find((e) => e.name === filename)?.id,
+    original.id,
+  );
+  const result = await run(false);
+  assert.equal(result.failed, 0, JSON.stringify(result.actions));
+  assert.deepEqual(result.actions, preview.actions);
+  const files = await ls('flat');
+  assert.equal(files.length, 2);
+  assert.equal(files.find((e) => e.name === filename)?.id, last.id);
+  assert.equal(files.find((e) => e.name === 'sibling.txt')?.id, unique.id);
+  assert.equal(await page.evaluate(() => window.pwd()), '/' + base);
+  console.log(
+    'PASS: live flatten preview, conflict, failed move rollback, nested overwrite and empty directory cleanup',
+  );
+}
+
 const runner = galleryRunner(extension);
 try {
   await runner.openBrowser();
@@ -85,84 +173,95 @@ try {
       await page.evaluate(async () => (await window.ls({ raw: true })).length),
       0,
     );
-    const filename = await seed(page, created.id);
-    await page.evaluate(() => window.mkdir('sub'));
-    const original = await page.evaluate(
-      async (name) =>
-        (await window.ls({ raw: true })).find((e) => e.name === name),
-      filename,
-    );
-    assert.ok(original);
-    const sibling = await page.evaluate(
-      (name) => window.cp(name, 'sibling.txt', { raw: true }),
-      filename,
-    );
-    assert.notEqual(sibling.id, original.id);
-    assert.ok(
-      await page.evaluate(
-        async (id) =>
-          (await window.ls({ raw: true })).some(
-            (e) => e.id === id && e.name === 'sibling.txt',
-          ),
-        sibling.id,
-      ),
-    );
-    const copied = await page.evaluate(
-      (name) => window.cp(name, 'sub', { raw: true }),
-      filename,
-    );
-    assert.notEqual(copied.id, original.id);
-    const renamed = await page.evaluate(
-      (name) => window.mv('sub/' + name, 'sub/new.txt', { raw: true }),
-      filename,
-    );
-    assert.equal(renamed.id, copied.id);
-    const moved = await page.evaluate(() =>
-      window.mv('sub/new.txt', '.', { raw: true }),
-    );
-    assert.equal(moved.id, copied.id);
-    // Search indexing can lag behind directory listings.
-    for (let attempt = 0; ; attempt++) {
-      if (
+    if (!process.argv.includes('--flatten-only')) {
+      const filename = await seed(page, created.id);
+      await page.evaluate(() => window.mkdir('sub'));
+      const original = await page.evaluate(
+        async (name) =>
+          (await window.ls({ raw: true })).find((e) => e.name === name),
+        filename,
+      );
+      assert.ok(original);
+      const sibling = await page.evaluate(
+        (name) => window.cp(name, 'sibling.txt', { raw: true }),
+        filename,
+      );
+      assert.notEqual(sibling.id, original.id);
+      assert.ok(
         await page.evaluate(
           async (id) =>
-            (await window.find('new.txt', { raw: true })).some(
-              (e) => e.id === id,
+            (await window.ls({ raw: true })).some(
+              (e) => e.id === id && e.name === 'sibling.txt',
             ),
-          copied.id,
-        )
-      )
-        break;
-      assert.ok(attempt < 6, 'Search did not return the moved file');
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-    const [output] = await Promise.all([
-      page.waitForEvent('console', {
-        predicate: (msg) => msg.type() === 'table',
-        timeout: 12000,
-      }),
-      page.evaluate(() => window.find('new.txt')),
-    ]);
-    const rows = (await output.args()[0]!.jsonValue()) as {
-      Name: string;
-      Path: string;
-    }[];
-    assert.ok(
-      rows.some((row) => row.Name === 'new.txt' && row.Path === '/' + dir),
-    );
-    assert.equal(
-      (await page.evaluate(() => window.rm('./new.txt', { raw: true }))).id,
-      copied.id,
-    );
-    assert.equal(
-      await page.evaluate(async () =>
-        (await window.ls('sub/..', { raw: true })).some(
-          (e) => e.name === 'new.txt',
+          sibling.id,
         ),
-      ),
-      false,
-    );
+      );
+      const copied = await page.evaluate(
+        (name) => window.cp(name, 'sub', { raw: true }),
+        filename,
+      );
+      assert.notEqual(copied.id, original.id);
+      const renamed = await page.evaluate(
+        (name) => window.mv('sub/' + name, 'sub/new.txt', { raw: true }),
+        filename,
+      );
+      assert.equal(renamed.id, copied.id);
+      const moved = await page.evaluate(() =>
+        window.mv('sub/new.txt', '.', { raw: true }),
+      );
+      assert.equal(moved.id, copied.id);
+      // Search indexing can lag behind directory listings.
+      for (let attempt = 0; ; attempt++) {
+        if (
+          await page.evaluate(
+            async (id) =>
+              (await window.find('new.txt', { raw: true })).some(
+                (e) => e.id === id,
+              ),
+            copied.id,
+          )
+        )
+          break;
+        assert.ok(attempt < 6, 'Search did not return the moved file');
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      const [output] = await Promise.all([
+        page.waitForEvent('console', {
+          predicate: (msg) => msg.type() === 'table',
+          timeout: 12000,
+        }),
+        page.evaluate(() => window.find('new.txt')),
+      ]);
+      const rows = (await output.args()[0]!.jsonValue()) as {
+        Name: string;
+        Path: string;
+      }[];
+      assert.ok(
+        rows.some((row) => row.Name === 'new.txt' && row.Path === '/' + dir),
+      );
+      assert.equal(
+        (await page.evaluate(() => window.rm('./new.txt', { raw: true }))).id,
+        copied.id,
+      );
+      assert.equal(
+        await page.evaluate(async () =>
+          (await window.ls('sub/..', { raw: true })).some(
+            (e) => e.name === 'new.txt',
+          ),
+        ),
+        false,
+      );
+    }
+    const worker = context
+      .serviceWorkers()
+      .find((w) => w.url() === new URL('/background.js', galleryPage).href);
+    assert.ok(worker);
+    await testFlatten(page, worker, dir);
+  } catch (error) {
+    console.error('Live check failed', error);
+    throw error;
   } finally {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
     await page.evaluate(() => window.cd('/'));
     assert.equal(
       await page.evaluate(

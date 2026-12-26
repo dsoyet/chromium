@@ -1,3 +1,4 @@
+import { flattenDirectory, type FlattenOptions } from './flatten';
 import { checkedName } from './drive';
 import type { Command } from './backend';
 import { isFolder, type PageData, type FileItem } from './model';
@@ -13,7 +14,7 @@ function item(f: FileItem) {
     parentId: f.fid ? (f.cid ?? f.pid) : f.pid,
   };
 }
-type Item = ReturnType<typeof item>;
+export type Item = ReturnType<typeof item>;
 const root = item({ cid: '0', n: '', iv: 0, ec: 0 });
 
 function match(entries: Item[], name: string) {
@@ -71,7 +72,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         .map((d) => d.name)
         .join('/'),
   });
-  async function list(cid: string, keyword?: string) {
+  async function list(cid: string, keyword?: string, parentId?: string) {
     const entries: Item[] = [];
     while (true) {
       const offset = entries.length;
@@ -82,6 +83,8 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       );
       if (keyword === undefined && (page.path.at(-1)?.cid ?? '0') !== cid)
         throw Error('Directory ID mismatch');
+      if (parentId !== undefined && (page.path.at(-2)?.cid ?? '0') !== parentId)
+        throw Error('Directory parent changed');
       entries.push(...page.data.map(item));
       if (entries.length >= page.count) return entries;
       if (!page.data.length) throw Error('Incomplete listing');
@@ -145,6 +148,11 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     const cid = folder.at(-1)!.id;
     return { folder, cid, name: original, entries: await list(cid) };
   }
+  const move = (id: string, cid: string) =>
+    request({ type: 'drive', action: 'move', id, cid });
+  const rename = (id: string, name: string) =>
+    request({ type: 'drive', action: 'rename', id, name });
+  const trash = (id: string) => request({ type: 'drive', action: 'trash', id });
   async function transfer(src: string, dest: string, copy: boolean) {
     const from = await source(src);
     const file = from.entry;
@@ -175,14 +183,12 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         throw Error('Cannot identify copy. Check destination.');
       id = added.id;
     } else if (cid !== from.cid) {
-      await request({ type: 'drive', action: 'move', id, cid });
+      await move(id, cid);
     }
-    if (name !== file.name)
-      await request({ type: 'drive', action: 'rename', id, name });
+    if (name !== file.name) await rename(id, name);
     if (stage) {
-      await request({ type: 'drive', action: 'move', id, cid });
-      if (!(await list(stage.id)).length)
-        await request({ type: 'drive', action: 'trash', id: stage.id });
+      await move(id, cid);
+      if (!(await list(stage.id)).length) await trash(stage.id);
     }
     if (match(await list(cid), name)?.id !== id)
       throw Error('Cannot verify result. Check destination.');
@@ -218,6 +224,38 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
   }
 
   return {
+    async flatten<R extends boolean = false>(
+      path: string | FlattenOptions<R> = '.',
+      options: FlattenOptions<R> = {},
+    ) {
+      if (typeof path === 'object' && path !== null) {
+        options = path;
+        path = '.';
+      }
+      if (
+        !options ||
+        typeof options !== 'object' ||
+        Array.isArray(options) ||
+        Object.entries(options).some(
+          ([key, value]) =>
+            !['dryRun', 'overwrite', 'raw'].includes(key) ||
+            typeof value !== 'boolean',
+        )
+      )
+        throw Error('Expected boolean dryRun, overwrite or raw options');
+      const target = await walk(path);
+      const result = await flattenDirectory(target, options, {
+        list: (id, parentId) => list(id, undefined, parentId),
+        move,
+        rename,
+        trash,
+        match,
+        protectedDirectory: (id) => cwd.some((d) => d.id === id),
+      });
+      return present(result, options, ({ actions, ...stats }) =>
+        console.table([stats]),
+      );
+    },
     async pwd<R extends boolean = false>(options?: Options<R>) {
       return present(pwd(), options, (d) => d.path);
     },
@@ -262,7 +300,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     },
     async rm<R extends boolean = false>(path: string, options?: Options<R>) {
       const { entry } = await source(path);
-      await request({ type: 'drive', action: 'trash', id: entry.id });
+      await trash(entry.id);
       return present(
         { id: entry.id, name: entry.name, trashed: true },
         options,

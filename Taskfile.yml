@@ -16,10 +16,17 @@ tasks:
       - '{{.prettier}} --write'
 
   live:
-    desc: Test Console against the signed-in 115 account in a new disposable cloud directory
+    desc: Test Console and recursive flatten with rollback in a new disposable 115 cloud directory
     cmds:
       - bun run build
       - bun tests/live.ts
+
+  live:flatten:
+    desc: Test flatten only in a new disposable 115 cloud directory
+    cmds:
+      - bun test tests/flatten.test.ts
+      - bun run build
+      - bun tests/live.ts --flatten-only
 
   verify:
     desc: Check types, run unit tests, build Gallery and test it in 115 Browser
