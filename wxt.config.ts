@@ -20,7 +20,14 @@ export default defineConfig({
       'https://cdnfhnfile.115cdn.net/*',
     ],
   },
-  vite: () => ({ build: { target: 'chrome125' } }),
+  vite: () => ({
+    define: {
+      'import.meta.env.GALLERY_API_RPS': JSON.stringify(
+        process.env.GALLERY_API_RPS ?? '1',
+      ),
+    },
+    build: { target: 'chrome125' },
+  }),
   hooks: {
     'vite:devServer:extendConfig'(config) {
       // Keep lazy Babylon shader chunks separate from other Vite runs.

@@ -1,5 +1,4 @@
 import { AccessLimit, batchSize } from './drive';
-import { pause } from './backend';
 import type { Item } from './console';
 
 export interface FlattenOptions<R extends boolean = boolean> {
@@ -97,20 +96,8 @@ export async function flattenDirectory(
   }
   await scan(target, prefix, entries);
 
-  // Space out recycle requests. Recheck emptiness after waiting, never before.
-  let nextTrash = 0;
-  async function recycle(id: string | string[]) {
-    nextTrash = Date.now() + 1500;
-    await ops.trash(id);
-  }
-  async function pace() {
-    const wait = nextTrash - Date.now();
-    if (wait > 0) await pause(wait);
-  }
-
   async function relocate({ item, parent }: Step, old?: Item) {
     const { name, id } = item;
-    if (old) await pace();
     // 115 can retain the original extension when a rename changes the suffix.
     const marker = 'Gallery-backup-' + crypto.randomUUID();
     const dot = name.lastIndexOf('.');
@@ -136,7 +123,7 @@ export async function flattenDirectory(
       if (old) {
         if (ops.match(after, backup)?.id !== old.id)
           throw Error('Backup changed');
-        await recycle(old.id);
+        await ops.trash(old.id);
       }
     } catch (error) {
       if (!old) throw error;
@@ -192,7 +179,6 @@ export async function flattenDirectory(
   async function batch(steps: Step[], remove: boolean) {
     for (let i = 0; i < steps.length; i += batchSize) {
       const part = steps.slice(i, i + batchSize);
-      if (remove) await pace();
       const ready: Step[] = [];
       const sources = listings();
       const before = remove ? [] : await ops.list(target);
@@ -223,7 +209,7 @@ export async function flattenDirectory(
       log((remove ? 'recycling directories: ' : 'moving files: ') + ids.length);
       let failure;
       try {
-        if (remove) await recycle(ids);
+        if (remove) await ops.trash(ids);
         else await ops.move(ids, target);
       } catch (error) {
         if (error instanceof AccessLimit) throw error;

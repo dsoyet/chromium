@@ -116,6 +116,8 @@ console.table(results.map((r, i) => ({ name: names[i], status: r.status })))
 - `pwd` 使用页面内状态。`cd`、`ls`、`mkdir` 和写操作的路径检查复用本次解析已读的目录，并共享进行中的相同查询。写后核验使用新列表。`find` 的表格会复用已获取的祖先路径，未知父目录仍需查询，`raw` 跳过路径补全。
 - 移动和复制使用 `/files/move`、`/files/copy`，传 `pid` 和 `fid[0]`、`fid[1]` 等字段。回收使用 `/rb/delete` 的同一组 ID 字段。重命名使用 `/files/batch_rename` 的 `files_new_name[ID]`，应保留原扩展名。批量调用可能只完成一部分，即使 115 返回成功，也会逐项核对目录中的 ID 或副本信息。
 - [115 文件管理帮助](https://115.com/115115/T344778.html)和[批量重命名帮助](https://115.com/115115/T496627.html?uid=11500)没有给出这些 Web 接口的确切批量上限。公开客户端对[移动](https://github.com/ChenyangGao/p115client/blob/main/p115client/client.py#L17035)和[复制](https://github.com/ChenyangGao/p115client/blob/main/p115client/client.py#L11723)提示控制在 5 万项以内，[回收](https://github.com/ChenyangGao/p115client/blob/main/p115client/client.py#L12027)和[改名](https://github.com/ChenyangGao/p115client/blob/main/p115client/client.py#L19800)未给出可确认的硬上限。Gallery 自行限制每批最多 50 项。只用小样本验证了多项请求，未在线探测极限。
+- Gallery 所有窗口的 GUI、Console 和封面生成共用一个后台队列。目录读取、搜索、分页、批量写入和结果校验均按实际 API 请求计数。默认每秒 1 次，前一次完成后才能发下一次，空闲不累积额度。播放和 CDN 传输不占额度。
+- 构建前在 PowerShell 设置 `$env:GALLERY_API_RPS = '2'` 并运行 `bun run build`，重新加载扩展后请求启动间隔至少 500 毫秒。未设置或非正整数时使用默认值。
 - 收到限流、访问受限或任务繁忙信号时停止，当前后台至少暂停请求 60 秒，并遵守更长的 `Retry-After`。不会自动重发写入。已完成的部分会保留。若覆盖中断，请先按提示核对备份和源目录。
 
 ### 目录扁平化

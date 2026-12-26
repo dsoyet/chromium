@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { generate, list } from '../lib/backend.ts';
+import { AccessLimit } from '../lib/drive.ts';
+import { createFileApi } from '../lib/backend.ts';
 import {
   directoryUrl,
   fileRoute,
@@ -77,7 +78,14 @@ test('allows only owned HTTPS cover URLs and preserves signatures', () => {
 
 test('uses the legacy directory API and submits at most five covers with pacing', async () => {
   const ids: string[] = [];
-  const waits: number[] = [];
+  let time = 0;
+  const { list, generate } = createFileApi(
+    undefined,
+    () => time,
+    async (ms) => {
+      time += ms;
+    },
+  );
   const request: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     assert.equal(url.origin, 'https://webapi.115.com');
@@ -102,12 +110,49 @@ test('uses the legacy directory API and submits at most five covers with pacing'
     return Response.json({ state: true });
   };
   assert.equal((await list('7', 0, 100, request)).data.length, 7);
-  assert.deepEqual(
-    await generate('7', 0, request, async (ms) => {
-      waits.push(ms);
-    }),
-    { generated: 5, failed: false },
-  );
+  assert.deepEqual(await generate('7', 0, request), {
+    generated: 5,
+    failed: false,
+  });
   assert.deepEqual(ids, ['1', '2', '3', '4', '5']);
-  assert.deepEqual(waits, [1000, 1000, 1000, 1000, 2500]);
+  assert.equal(time, 8500);
+});
+
+test('serializes slow reads and batches without catch-up or write retries', async () => {
+  let time = 0;
+  const api = createFileApi(
+    2,
+    () => time,
+    async (ms) => {
+      time += ms;
+    },
+  );
+  const starts: number[] = [];
+  const request: typeof fetch = async (_, init) => {
+    starts.push(time);
+    if (starts.length === 1) {
+      await Promise.resolve();
+      assert.equal(starts.length, 1);
+      time += 1300;
+    }
+    if (init?.method === 'POST') return new Response(null, { status: 429 });
+    return Response.json({ state: true, data: [] });
+  };
+  const read = () => api.list('0', 0, 100, request);
+  const results = await Promise.allSettled([
+    read(),
+    api.drive(
+      { type: 'drive', action: 'search', cid: '0', keyword: 'a', offset: 100 },
+      request,
+    ),
+    api.drive({ type: 'drive', action: 'trash', id: ['1', '2'] }, request),
+    read(),
+  ]);
+  assert.deepEqual(
+    results.map(
+      (r) => r.status === 'rejected' && r.reason instanceof AccessLimit,
+    ),
+    [false, false, true, true],
+  );
+  assert.deepEqual(starts, [0, 1300, 1800]);
 });

@@ -127,6 +127,7 @@ try {
         globalThis.playerFixtureRequests = [];
         globalThis.coverFixtureRequests = [];
         globalThis.directoryFixtureRequests = [];
+        globalThis.directoryStarts = [];
         globalThis.fetch = async (input, opts) => {
           const url = new URL(String(input));
           if (
@@ -181,6 +182,10 @@ try {
           }
           const cid = url.searchParams.get('cid');
           const offset = url.searchParams.get('offset');
+          globalThis.directoryStarts.push({
+            time: performance.now(),
+            limit: url.searchParams.get('limit'),
+          });
           globalThis.directoryFixtureRequests.push(
             [cid, offset, url.searchParams.get('limit')].join(':'),
           );
@@ -307,8 +312,28 @@ try {
   await grid.waitFor();
   assert.equal(await page.evaluate(() => typeof window.pwd), 'undefined');
   assert.equal(await grid.evaluate(() => typeof window.pwd), 'undefined');
-  await grid.locator('[title="115网盘"]').dispatchEvent('click');
-  await grid.locator('[title="样本目录"]').waitFor({ timeout: 2500 });
+  const consolePage = await context.newPage();
+  await consolePage.goto(new URL('/local.html', worker.url()).href);
+  await page.bringToFront();
+  await worker.evaluate(() => {
+    globalThis.directoryStarts = [];
+  });
+  await Promise.all([
+    grid.locator('[title="115网盘"]').dispatchEvent('click'),
+    consolePage.evaluate(() => window.ls('/', { raw: true })),
+  ]);
+  await grid.locator('[title="样本目录"]').waitFor({ timeout: 4000 });
+  const starts = await worker.evaluate(() => globalThis.directoryStarts);
+  assert.ok(starts.some((r) => r.limit === '100'));
+  assert.ok(starts.some((r) => r.limit === '200'));
+  const rate = Number(process.env.GALLERY_API_RPS);
+  const interval = 1000 / (Number.isSafeInteger(rate) && rate > 0 ? rate : 1);
+  for (let i = 1; i < starts.length; i++)
+    assert.ok(
+      starts[i].time - starts[i - 1].time >= interval - 10,
+      'GUI and Console share the configured rate',
+    );
+  await consolePage.close();
   assert.equal(await grid.locator('button').count(), 2);
   assert.deepEqual(
     await host.locator('.explorer-file-scroll').evaluate((el) => {

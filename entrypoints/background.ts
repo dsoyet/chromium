@@ -1,9 +1,9 @@
 import { browser } from 'wxt/browser';
-import { generate, list, queued } from '../lib/backend';
+import { createFileApi } from '../lib/backend';
 import { thumbnail } from '../lib/cover-cache';
 import { fileRoute } from '../lib/model';
 import { readSubtitle, readVideo } from '../lib/playback';
-import { AccessLimit, drive, type DriveCommand } from '../lib/drive';
+import { AccessLimit, type DriveCommand } from '../lib/drive';
 
 export default defineBackground(() => {
   const openLocal = () =>
@@ -11,6 +11,7 @@ export default defineBackground(() => {
   browser.action.onClicked.addListener(() => {
     void openLocal();
   });
+  const files = createFileApi(Number(import.meta.env.GALLERY_API_RPS));
   let covering = false;
   browser.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     const local =
@@ -45,7 +46,7 @@ export default defineBackground(() => {
       if (msg.type === 'drive') {
         if (!local || sender.frameId !== 0) return;
         const cmd = raw as DriveCommand;
-        operation = queued(() => drive(cmd, countedFetch), cmd.action);
+        operation = files.drive(cmd, countedFetch);
       } else if (
         typeof msg.pickcode === 'string' &&
         (msg.type === 'explorer:video' || msg.type === 'explorer:subtitle')
@@ -61,7 +62,7 @@ export default defineBackground(() => {
         typeof msg.limit === 'number'
       ) {
         const { cid, offset, limit } = msg;
-        operation = queued(() => list(cid, offset, limit, countedFetch));
+        operation = files.list(cid, offset, limit, countedFetch);
       } else if (
         msg.type === 'explorer:covers' &&
         typeof msg.cid === 'string' &&
@@ -72,9 +73,11 @@ export default defineBackground(() => {
           return;
         }
         covering = true;
-        operation = generate(msg.cid, msg.offset, countedFetch).finally(() => {
-          covering = false;
-        });
+        operation = files
+          .generate(msg.cid, msg.offset, countedFetch)
+          .finally(() => {
+            covering = false;
+          });
       } else if (
         msg.type === 'explorer:image' &&
         typeof msg.fid === 'string' &&
