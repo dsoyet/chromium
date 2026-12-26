@@ -131,11 +131,11 @@ export async function unified(page, worker, clip) {
   const src = await page.locator('.viewer video').getAttribute('src');
   await page.keyboard.press('v');
   const stats = page.locator('.viewer .stats');
-  await page.keyboard.down('ArrowLeft');
+  await page.keyboard.down('ArrowRight');
   await stats
     .filter({ hasText: /Scan · 关键帧 · SBS 180°.*累计 [1-9]/s })
     .waitFor();
-  await page.keyboard.up('ArrowLeft');
+  await page.keyboard.up('ArrowRight');
   await stats.filter({ hasText: 'Playback · 关键帧' }).waitFor();
   await page.keyboard.press('ArrowDown');
   await page.waitForFunction((old) => {

@@ -21,19 +21,6 @@ tasks:
     cmds:
       - '{{.prettier}} --write'
 
-  live:
-    desc: Test Console and recursive flatten with rollback in a new disposable 115 cloud directory
-    cmds:
-      - bun run build
-      - bun tests/live.ts
-
-  live:flatten:
-    desc: Measure Console batches, partial success and flatten in a disposable 115 directory
-    cmds:
-      - bun test tests/console.test.ts tests/batch.test.ts tests/flatten.test.ts
-      - bun run build
-      - bun tests/live.ts --flatten-only
-
   verify:
     desc: Check types, run unit tests, build Gallery and test it in 115 Browser
     cmds:

@@ -21,11 +21,6 @@ export default defineConfig({
     ],
   },
   vite: () => ({
-    define: {
-      'import.meta.env.GALLERY_API_RPS': JSON.stringify(
-        process.env.GALLERY_API_RPS ?? '1',
-      ),
-    },
     build: { target: 'chrome125' },
   }),
   hooks: {

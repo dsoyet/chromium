@@ -1,4 +1,3 @@
-import { AccessLimit } from './drive';
 import { browser } from 'wxt/browser';
 import { createSignal } from 'solid-js';
 import type { Command } from './backend';
@@ -14,16 +13,14 @@ export const [requestStats, setRequestStats] = createSignal({
   hits: 0,
 });
 
-export async function request<T>(message: Command): Promise<T> {
-  const reply:
-    | { value?: T; error?: string; network?: number; restricted?: boolean }
-    | undefined = await browser.runtime.sendMessage(message);
+async function request<T>(message: Command): Promise<T> {
+  const reply: { value?: T; error?: string; network?: number } | undefined =
+    await browser.runtime.sendMessage(message);
   const counted = reply?.network ?? 0;
   if (counted) {
     const kind = message.type === 'explorer:image' ? 'cover' : 'api';
     setRequestStats((stats) => ({ ...stats, [kind]: stats[kind] + counted }));
   }
-  if (reply?.restricted) throw new AccessLimit(reply.error);
   if (!reply || 'error' in reply)
     throw new Error(reply?.error || '扩展后台未响应。');
   return reply.value as T;

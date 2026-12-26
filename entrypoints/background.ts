@@ -1,9 +1,8 @@
 import { browser } from 'wxt/browser';
-import { createFileApi } from '../lib/backend';
+import { list, generate } from '../lib/backend';
 import { thumbnail } from '../lib/cover-cache';
 import { fileRoute } from '../lib/model';
 import { readSubtitle, readVideo } from '../lib/playback';
-import { AccessLimit, type DriveCommand } from '../lib/drive';
 
 export default defineBackground(() => {
   const openLocal = () =>
@@ -11,7 +10,6 @@ export default defineBackground(() => {
   browser.action.onClicked.addListener(() => {
     void openLocal();
   });
-  const files = createFileApi(Number(import.meta.env.GALLERY_API_RPS));
   let covering = false;
   browser.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     const local =
@@ -43,11 +41,7 @@ export default defineBackground(() => {
     };
     let operation: Promise<unknown>;
     try {
-      if (msg.type === 'drive') {
-        if (!local || sender.frameId !== 0) return;
-        const cmd = raw as DriveCommand;
-        operation = files.drive(cmd, countedFetch);
-      } else if (
+      if (
         typeof msg.pickcode === 'string' &&
         (msg.type === 'explorer:video' || msg.type === 'explorer:subtitle')
       ) {
@@ -62,7 +56,7 @@ export default defineBackground(() => {
         typeof msg.limit === 'number'
       ) {
         const { cid, offset, limit } = msg;
-        operation = files.list(cid, offset, limit, countedFetch);
+        operation = list(cid, offset, limit, countedFetch);
       } else if (
         msg.type === 'explorer:covers' &&
         typeof msg.cid === 'string' &&
@@ -73,11 +67,9 @@ export default defineBackground(() => {
           return;
         }
         covering = true;
-        operation = files
-          .generate(msg.cid, msg.offset, countedFetch)
-          .finally(() => {
-            covering = false;
-          });
+        operation = generate(msg.cid, msg.offset, countedFetch).finally(() => {
+          covering = false;
+        });
       } else if (
         msg.type === 'explorer:image' &&
         typeof msg.fid === 'string' &&
@@ -94,12 +86,8 @@ export default defineBackground(() => {
       (value) => reply({ value, network }),
       (error: unknown) => {
         reply({
-          restricted: error instanceof AccessLimit,
           error:
-            error instanceof Error &&
-            (error instanceof AccessLimit ||
-              msg.type === 'drive' ||
-              /[\u4e00-\u9fff]/.test(error.message))
+            error instanceof Error && /[\u4e00-\u9fff]/.test(error.message)
               ? error.message
               : '无法连接 115，请检查登录状态或网络后重试。',
           network,

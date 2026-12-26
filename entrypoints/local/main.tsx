@@ -1,5 +1,3 @@
-import { createConsole } from '../../lib/console';
-import { request } from '../../lib/api';
 import { render } from 'solid-js/web';
 import { createSignal } from 'solid-js';
 import Explorer from '../../components/Explorer';
@@ -18,7 +16,5 @@ function start() {
     if (!e.persisted) dispose();
   });
 }
-if (window === top) {
-  Object.assign(window, createConsole(request));
-  start();
-} else connectHost(setUrl, start);
+if (window === top) start();
+else connectHost(setUrl, start);

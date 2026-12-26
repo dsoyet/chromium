@@ -1,8 +1,6 @@
-import { AccessLimit, checkAccess, drive, type DriveCommand } from './drive';
 import { API, directoryUrl, id, PAGE_SIZE, parsePage } from './model.ts';
 
 export type Command =
-  | DriveCommand
   | { type: 'explorer:video'; pickcode: string }
   | { type: 'explorer:subtitle'; pickcode: string }
   | { type: 'explorer:list'; cid: string; offset: number; limit: number }
@@ -12,7 +10,24 @@ export type Command =
 const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function list(
+class AccessLimit extends Error {}
+
+function checkAccess(response: Response, data?: Record<string, unknown>) {
+  const { status } = response;
+  const code = Number(
+    data?.errno || data?.errNo || data?.errcode || data?.code,
+  );
+  if (
+    [401, 403, 405, 429, 503].includes(status) ||
+    [401, 403, 405, 429, 911, 990001, 990005, 990009, 990019].includes(code) ||
+    /访问受限|操作频繁|访问频繁|请求过于频繁|稍后再试|安全验证/.test(
+      String(data?.error || data?.message || ''),
+    )
+  )
+    throw new AccessLimit('115 访问受限或服务繁忙，请稍后再试。');
+}
+
+export async function list(
   cid: string,
   offset: number,
   limit: number,
@@ -31,88 +46,43 @@ async function list(
   return parsePage(data);
 }
 
-export function createFileApi(
-  rate = 1,
-  now = () => performance.now(),
+export async function generate(
+  cid: string,
+  offset: number,
+  request = fetch,
   wait = pause,
 ) {
-  const interval = 1000 / (Number.isSafeInteger(rate) && rate > 0 ? rate : 1);
-  let tail = Promise.resolve();
-  let nextRequest = 0;
-  let blockedUntil = 0;
-  let pending = 0;
-
-  function queued<T>(run: () => Promise<T>) {
-    if (pending >= 32)
-      return Promise.reject(new AccessLimit('115 request queue full.'));
-    pending++;
-    const result = tail
-      .then(async () => {
-        if (now() < blockedUntil)
-          throw new AccessLimit('115 access restricted. Wait before retrying.');
-        while (now() < nextRequest) await wait(Math.ceil(nextRequest - now()));
-        nextRequest = now() + interval;
-        try {
-          return await run();
-        } catch (error) {
-          if (error instanceof AccessLimit)
-            blockedUntil = now() + error.cooldown;
-          throw error;
-        }
-      })
-      .finally(() => {
-        pending--;
+  const page = await list(cid, offset, PAGE_SIZE, request);
+  const ids = [
+    ...new Set(
+      page.data
+        .filter((file) => file.iv === 1 && file.ec === 0)
+        .map((file) => id(file.fid))
+        .filter((file) => file && file !== '0'),
+    ),
+  ].slice(0, 5);
+  let generated = 0;
+  let failed = false;
+  for (const fid of ids) {
+    try {
+      const response = await request(new URL('/files/cover', API), {
+        method: 'POST',
+        credentials: 'include',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+        body: new URLSearchParams({ file_id: fid!, show: '1' }),
       });
-    tail = result.then(
-      () => {},
-      () => {},
-    );
-    return result;
-  }
-
-  async function generate(cid: string, offset: number, request = fetch) {
-    const page = await queued(() => list(cid, offset, PAGE_SIZE, request));
-    const ids = [
-      ...new Set(
-        page.data
-          .filter((file) => file.iv === 1 && file.ec === 0)
-          .map((file) => id(file.fid))
-          .filter((file) => file && file !== '0'),
-      ),
-    ].slice(0, 5);
-    let generated = 0;
-    let failed = false;
-    for (const fid of ids) {
-      try {
-        await queued(async () => {
-          const response = await request(new URL('/files/cover', API), {
-            method: 'POST',
-            credentials: 'include',
-            redirect: 'error',
-            signal: AbortSignal.timeout(8000),
-            body: new URLSearchParams({ file_id: fid!, show: '1' }),
-          });
-          checkAccess(response);
-          const reply = await response.json();
-          checkAccess(response, reply);
-          if (!response.ok || reply?.state !== true) throw new Error();
-        });
-        generated++;
-      } catch (error) {
-        if (error instanceof AccessLimit) throw error;
-        failed = true;
-        break;
-      }
+      checkAccess(response);
+      const reply = await response.json();
+      checkAccess(response, reply);
+      if (!response.ok || reply?.state !== true) throw new Error();
+      generated++;
+    } catch (error) {
+      if (error instanceof AccessLimit) throw error;
+      failed = true;
+      break;
     }
-    if (generated) await wait(2500);
-    return { generated, failed };
   }
-
-  return {
-    list: (cid: string, offset: number, limit: number, request = fetch) =>
-      queued(() => list(cid, offset, limit, request)),
-    drive: (cmd: DriveCommand, request = fetch) =>
-      queued(() => drive(cmd, request)),
-    generate,
-  };
+  if (generated) await wait(2500);
+  return { generated, failed };
 }

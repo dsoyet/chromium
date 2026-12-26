@@ -3,15 +3,12 @@ export interface FileItem {
   localSubtitles?: FileSystemFileHandle[];
   fid?: string;
   cid?: string;
-  pid?: string;
   n: string;
   pc?: string;
   sha?: string;
   iv: number;
   ec: number;
   u?: string;
-  size?: number;
-  modifiedAt?: string;
 }
 
 export interface PathItem {
@@ -120,26 +117,16 @@ export function parsePage(value: unknown): PageData {
     const cid = id(f.cid);
     const name = f.n;
     if (typeof name !== 'string' || (!fid && !cid)) return [];
-    const size = id(f.s);
-    const epoch = id(f.te);
-    const seconds = epoch ? Number(epoch) : 0;
     return [
       {
         n: name,
         fid,
         cid,
-        pid: id(f.pid),
         iv: Number(f.iv) || 0,
         ec: Number(f.ec) || 0,
         pc: typeof f.pc === 'string' ? f.pc : undefined,
         u: typeof f.u === 'string' ? f.u : undefined,
         sha: typeof f.sha === 'string' ? f.sha : undefined,
-        ...(size && Number.isSafeInteger(Number(size))
-          ? { size: Number(size) }
-          : {}),
-        ...(seconds > 0 && seconds < 253402300800
-          ? { modifiedAt: new Date(seconds * 1000).toISOString() }
-          : {}),
       },
     ];
   });
@@ -165,7 +152,7 @@ export function directoryUrl(cid: string, offset: number, limit: number) {
     offset > 1000000 ||
     !Number.isInteger(limit) ||
     limit < 1 ||
-    limit > 1150
+    limit > 200
   )
     throw new Error('目录参数无效。');
   const url = new URL('/files', API);

@@ -127,7 +127,6 @@ try {
         globalThis.playerFixtureRequests = [];
         globalThis.coverFixtureRequests = [];
         globalThis.directoryFixtureRequests = [];
-        globalThis.directoryStarts = [];
         globalThis.fetch = async (input, opts) => {
           const url = new URL(String(input));
           if (
@@ -182,10 +181,6 @@ try {
           }
           const cid = url.searchParams.get('cid');
           const offset = url.searchParams.get('offset');
-          globalThis.directoryStarts.push({
-            time: performance.now(),
-            limit: url.searchParams.get('limit'),
-          });
           globalThis.directoryFixtureRequests.push(
             [cid, offset, url.searchParams.get('limit')].join(':'),
           );
@@ -284,17 +279,6 @@ try {
   await seedLegacy(worker);
   assert.equal(await stubLibrary(worker), 'Gallery');
   assert.equal(manifest.options_ui, undefined);
-  await page.goto(new URL('/local.html', worker.url()).href);
-  assert.equal(await page.evaluate(() => window.pwd()), '/');
-  const output = page.waitForEvent('console', (msg) => msg.type() === 'table');
-  await page.evaluate(() => window.ls('/样本目录'));
-  assert.equal((await (await output).args()[0].jsonValue()).length, 5);
-  assert.equal(
-    await page.evaluate(
-      async () => (await window.ls('/样本目录', { raw: true })).length,
-    ),
-    5,
-  );
   assert.equal(
     await worker.evaluate(() =>
       globalThis.chrome.permissions.contains({
@@ -310,30 +294,8 @@ try {
   const grid = host.locator('[data-explorer-grid]');
   await page.bringToFront();
   await grid.waitFor();
-  assert.equal(await page.evaluate(() => typeof window.pwd), 'undefined');
-  assert.equal(await grid.evaluate(() => typeof window.pwd), 'undefined');
-  const consolePage = await context.newPage();
-  await consolePage.goto(new URL('/local.html', worker.url()).href);
-  await page.bringToFront();
-  await worker.evaluate(() => {
-    globalThis.directoryStarts = [];
-  });
-  await Promise.all([
-    grid.locator('[title="115网盘"]').dispatchEvent('click'),
-    consolePage.evaluate(() => window.ls('/', { raw: true })),
-  ]);
-  await grid.locator('[title="样本目录"]').waitFor({ timeout: 4000 });
-  const starts = await worker.evaluate(() => globalThis.directoryStarts);
-  assert.ok(starts.some((r) => r.limit === '100'));
-  assert.ok(starts.some((r) => r.limit === '1150'));
-  const rate = Number(process.env.GALLERY_API_RPS);
-  const interval = 1000 / (Number.isSafeInteger(rate) && rate > 0 ? rate : 1);
-  for (let i = 1; i < starts.length; i++)
-    assert.ok(
-      starts[i].time - starts[i - 1].time >= interval - 10,
-      'GUI and Console share the configured rate',
-    );
-  await consolePage.close();
+  await grid.locator('[title="115网盘"]').dispatchEvent('click');
+  await grid.locator('[title="样本目录"]').waitFor();
   assert.equal(await grid.locator('button').count(), 2);
   assert.deepEqual(
     await host.locator('.explorer-file-scroll').evaluate((el) => {
