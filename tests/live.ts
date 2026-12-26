@@ -198,7 +198,7 @@ async function testFlatten(page: Page, worker: Worker, base: string) {
       if (
         new URL(String(input)).pathname === '/files/move' &&
         init?.body instanceof URLSearchParams &&
-        init.body.get('fid') === fid
+        init.body.get('fid[0]') === fid
       ) {
         globalThis.fetch = send;
         return Response.json({ state: false, errno: 98765 });

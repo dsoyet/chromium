@@ -3,7 +3,7 @@ import { AccessLimit, batchSize, type DriveCommand } from './drive';
 type Write = { id: string } & (
   | { action: 'move' | 'copy'; cid: string; name: string }
   | { action: 'rename'; cid: string; name: string }
-  | { action: 'trash' }
+  | { action: 'trash'; cid: string }
 );
 type Job = {
   write: Write;
@@ -34,7 +34,7 @@ export function batchWrites(send: (command: DriveCommand) => Promise<unknown>) {
       }
       sources.set(w.id, w.action);
       if (dest) destinations.add(dest);
-      const key = w.action + ('cid' in w ? w.cid : '');
+      const key = w.action + w.cid;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(job);
     }
@@ -52,7 +52,7 @@ export function batchWrites(send: (command: DriveCommand) => Promise<unknown>) {
             });
             await send({ type: 'drive', action: 'renames', items });
           } else if (first.action === 'trash') {
-            await send({ type: 'drive', action: 'trash', id });
+            await send({ type: 'drive', action: 'trash', cid: first.cid, id });
           } else {
             await send({
               type: 'drive',

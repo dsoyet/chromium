@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gallery 115 API"
+  short_description: "Capture and verify 115 Web API contracts for Gallery"
+  default_prompt: "Use $gallery-115-api to verify the official Web App requests before changing Gallery."

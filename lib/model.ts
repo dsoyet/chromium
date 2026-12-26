@@ -111,35 +111,27 @@ function entry(value: unknown): Record<string, unknown> {
 
 export function parsePage(value: unknown): PageData {
   const response = entry(value);
-  if (
-    !(response.state === true || response.state === 1) ||
-    !Array.isArray(response.data)
-  ) {
+  if (response.state !== true || !Array.isArray(response.data)) {
     throw new Error('目录读取失败。请在官方界面检查 115 登录状态。');
   }
   const data = response.data.flatMap((raw): FileItem[] => {
     const f = entry(raw);
     const fid = id(f.fid);
     const cid = id(f.cid);
-    const name = typeof f.n === 'string' ? f.n : f.file_name;
+    const name = f.n;
     if (typeof name !== 'string' || (!fid && !cid)) return [];
-    const size = id(f.s ?? f.file_size);
-    const epoch = id(f.te ?? f.user_utime);
+    const size = id(f.s);
+    const epoch = id(f.te);
     const seconds = epoch ? Number(epoch) : 0;
     return [
       {
         n: name,
         fid,
         cid,
-        pid: id(f.pid ?? f.parent_id),
+        pid: id(f.pid),
         iv: Number(f.iv) || 0,
         ec: Number(f.ec) || 0,
-        pc:
-          typeof f.pc === 'string'
-            ? f.pc
-            : typeof f.pick_code === 'string'
-              ? f.pick_code
-              : undefined,
+        pc: typeof f.pc === 'string' ? f.pc : undefined,
         u: typeof f.u === 'string' ? f.u : undefined,
         sha: typeof f.sha === 'string' ? f.sha : undefined,
         ...(size && Number.isSafeInteger(Number(size))
@@ -173,7 +165,7 @@ export function directoryUrl(cid: string, offset: number, limit: number) {
     offset > 1000000 ||
     !Number.isInteger(limit) ||
     limit < 1 ||
-    limit > 200
+    limit > 1150
   )
     throw new Error('目录参数无效。');
   const url = new URL('/files', API);

@@ -4,6 +4,12 @@ vars:
   prettier: bunx --bun prettier@3.6.2 --single-quote --end-of-line auto "{components,entrypoints,lib,scripts,tests}/**/*.{ts,tsx,mjs}" "*.ts"
 
 tasks:
+  api:capture:
+    desc: Capture sanitized 115 Web API schemas in the system temporary directory
+    interactive: true
+    cmds:
+      - bun scripts/capture.ts
+
   dev:
     desc: Build Gallery and open it in the default 115 Browser profile for manual testing
     cmds:

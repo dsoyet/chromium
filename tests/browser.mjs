@@ -325,7 +325,7 @@ try {
   await grid.locator('[title="样本目录"]').waitFor({ timeout: 4000 });
   const starts = await worker.evaluate(() => globalThis.directoryStarts);
   assert.ok(starts.some((r) => r.limit === '100'));
-  assert.ok(starts.some((r) => r.limit === '200'));
+  assert.ok(starts.some((r) => r.limit === '1150'));
   const rate = Number(process.env.GALLERY_API_RPS);
   const interval = 1000 / (Number.isSafeInteger(rate) && rate > 0 ? rate : 1);
   for (let i = 1; i < starts.length; i++)

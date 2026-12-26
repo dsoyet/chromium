@@ -98,7 +98,7 @@ export const galleryPage = 'chrome-extension://' + extensionId + '/local.html';
 
 export function browserArgs(
   executable: string,
-  directory: string,
+  directory: string | undefined,
   manual = false,
 ) {
   checkBrowserClosed(executable);
@@ -106,13 +106,13 @@ export function browserArgs(
   return [
     '--user-data-dir=' + userData,
     '--profile-directory=' + profile,
-    '--load-extension=' + resolve(directory),
+    ...(directory ? ['--load-extension=' + resolve(directory)] : []),
     '--no-first-run',
     '--no-default-browser-check',
   ];
 }
 
-export function galleryRunner(directory: string): ExtensionRunner {
+export function galleryRunner(directory?: string): ExtensionRunner {
   const executable = findBrowser();
   const port = Number(process.env.GALLERY_CDP_PORT || 9335);
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -142,7 +142,9 @@ export function galleryRunner(directory: string): ExtensionRunner {
           ...args,
           '--remote-debugging-address=127.0.0.1',
           '--remote-debugging-port=' + port,
-          '--app=https://115.com/storage/allfiles',
+          directory
+            ? '--app=https://115.com/storage/allfiles'
+            : '--app=https://115.com/storage/allfiles#gallery-official',
         ],
         { stdio: 'ignore', windowsHide: false },
       );

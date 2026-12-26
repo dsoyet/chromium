@@ -30,7 +30,7 @@ test('restricts app routes and official player destinations', () => {
   assert.equal(playbackUrl('../bad'), undefined);
   assert.throws(() => directoryUrl('1&bad=2', 0, 100), /目录参数/);
   assert.throws(() => directoryUrl('0', -1, 100), /目录参数/);
-  assert.throws(() => directoryUrl('0', 0, 201), /目录参数/);
+  assert.throws(() => directoryUrl('0', 0, 1151), /目录参数/);
 });
 
 test('normalizes legacy numeric strings, identifies folders and preserves video filtering', () => {
@@ -76,7 +76,7 @@ test('allows only owned HTTPS cover URLs and preserves signatures', () => {
   );
 });
 
-test('uses the legacy directory API and submits at most five covers with pacing', async () => {
+test('uses the Web directory API and submits at most five covers with pacing', async () => {
   const ids: string[] = [];
   let time = 0;
   const { list, generate } = createFileApi(
@@ -145,7 +145,10 @@ test('serializes slow reads and batches without catch-up or write retries', asyn
       { type: 'drive', action: 'search', cid: '0', keyword: 'a', offset: 100 },
       request,
     ),
-    api.drive({ type: 'drive', action: 'trash', id: ['1', '2'] }, request),
+    api.drive(
+      { type: 'drive', action: 'trash', cid: '0', id: ['1', '2'] },
+      request,
+    ),
     read(),
   ]);
   assert.deepEqual(

@@ -12,7 +12,7 @@ interface Operations {
   match(entries: Item[], name: string): Item | undefined;
   move(id: string | string[], cid: string): Promise<unknown>;
   rename(id: string, name: string): Promise<unknown>;
-  trash(id: string | string[]): Promise<unknown>;
+  trash(id: string | string[], cid: string): Promise<unknown>;
   protectedDirectory(id: string): boolean;
 }
 
@@ -123,7 +123,7 @@ export async function flattenDirectory(
       if (old) {
         if (ops.match(after, backup)?.id !== old.id)
           throw Error('Backup changed');
-        await ops.trash(old.id);
+        await ops.trash(old.id, target);
       }
     } catch (error) {
       if (!old) throw error;
@@ -209,7 +209,7 @@ export async function flattenDirectory(
       log((remove ? 'recycling directories: ' : 'moving files: ') + ids.length);
       let failure;
       try {
-        if (remove) await ops.trash(ids);
+        if (remove) await ops.trash(ids, ready[0]!.parent);
         else await ops.move(ids, target);
       } catch (error) {
         if (error instanceof AccessLimit) throw error;
@@ -286,7 +286,15 @@ export async function flattenDirectory(
       retained.add(parent);
       return false;
     });
-    if (!dryRun) await batch(eligible, true);
+    if (!dryRun) {
+      // The Web App supplies one parent ID per recycle request.
+      const parents = new Map<string, Step[]>();
+      for (const step of eligible) {
+        if (!parents.has(step.parent)) parents.set(step.parent, []);
+        parents.get(step.parent)!.push(step);
+      }
+      for (const siblings of parents.values()) await batch(siblings, true);
+    }
     for (const step of eligible) if (!errors.has(step)) removed.add(step);
   }
   for (const step of folders) {

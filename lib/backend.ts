@@ -95,8 +95,7 @@ export function createFileApi(
           checkAccess(response);
           const reply = await response.json();
           checkAccess(response, reply);
-          if (!response.ok || !(reply?.state === true || reply?.state === 1))
-            throw new Error();
+          if (!response.ok || reply?.state !== true) throw new Error();
         });
         generated++;
       } catch (error) {

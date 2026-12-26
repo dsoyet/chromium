@@ -77,9 +77,9 @@ test('lost move response after commit preserves both versions and reports the ba
   const shell = createConsole(async <T>(cmd: Command) => {
     if (cmd.type === 'drive') {
       writes.push(cmd.action);
-      if (cmd.action === 'rename') {
-        oldName = cmd.name;
-        return cmd.id as T;
+      if (cmd.action === 'renames') {
+        oldName = cmd.items[0]!.name;
+        return true as T;
       }
       if (cmd.action === 'move') {
         moved = true;
@@ -105,11 +105,34 @@ test('lost move response after commit preserves both versions and reports the ba
     }) as T;
   });
   const result = await shell.flatten({ overwrite: true, raw: true });
-  assert.deepEqual(writes, ['rename', 'move']);
+  assert.deepEqual(writes, ['renames', 'move']);
   assert.equal(result.failed, 1);
   assert.equal(result.removed, 0);
   assert.match(
     result.actions[0]?.reason ?? '',
     /Disconnected.*Gallery-backup-/,
   );
+});
+
+test('flatten preview reads 1151 files in two child pages', async () => {
+  const files = Array.from({ length: 1151 }, (_, i) => ({
+    fid: String(i + 2),
+    n: String(i),
+  }));
+  const calls: string[] = [];
+  const shell = createConsole(async <T>(cmd: Command) => {
+    assert.equal(cmd.type, 'explorer:list');
+    const { cid, offset, limit } = cmd;
+    calls.push(cid + '/' + offset);
+    const data = cid === '0' ? [{ cid: '1', n: 'sub' }] : files;
+    return parsePage({
+      state: true,
+      path: [{ cid, name: cid }],
+      data: data.slice(offset, offset + limit),
+      count: data.length,
+    }) as T;
+  });
+  const plan = await shell.flatten({ dryRun: true, raw: true });
+  assert.equal(plan.moved, files.length);
+  assert.deepEqual(calls, ['0/0', '1/0', '1/1150']);
 });

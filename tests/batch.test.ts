@@ -20,7 +20,7 @@ test('batch forms keep full IDs and bound size without sending invalid batches',
   const id = ['9007199254740993', '13'];
   for (const action of ['copy', 'move'] as const)
     await drive({ type: 'drive', action, id, cid: '0' }, request);
-  await drive({ type: 'drive', action: 'trash', id }, request);
+  await drive({ type: 'drive', action: 'trash', cid: '0', id }, request);
   await drive(
     {
       type: 'drive',
@@ -30,18 +30,23 @@ test('batch forms keep full IDs and bound size without sending invalid batches',
     request,
   );
   const fields = { 'fid[0]': id[0], 'fid[1]': id[1] };
-  assert.deepEqual(forms[0], { ...fields, pid: '0' });
+  assert.deepEqual(forms[0], { ...fields, pid: '0', format: 'json' });
   assert.deepEqual(
     Object.keys(JSON.parse(forms[1]!.conflict_policy!)).sort(),
     [...id].sort(),
   );
-  assert.deepEqual(forms[2], fields);
-  assert.deepEqual(
-    forms[3],
-    Object.fromEntries(
+  assert.deepEqual(forms[2], {
+    ...fields,
+    pid: '0',
+    ignore_warn: '0',
+    format: 'json',
+  });
+  assert.deepEqual(forms[3], {
+    format: 'json',
+    ...Object.fromEntries(
       id.map((fid) => ['files_new_name[' + fid + ']', fid + '.txt']),
     ),
-  );
+  });
   for (const values of [
     [],
     ['0'],
@@ -49,7 +54,7 @@ test('batch forms keep full IDs and bound size without sending invalid batches',
     Array.from({ length: batchSize + 1 }, (_, i) => String(i + 1)),
   ])
     await assert.rejects(
-      drive({ type: 'drive', action: 'trash', id: values }, request),
+      drive({ type: 'drive', action: 'trash', cid: '0', id: values }, request),
     );
   assert.equal(forms.length, 4);
 });
@@ -64,7 +69,7 @@ test('one denied write stops later batches, with no retry', async () => {
   });
   const result = await Promise.allSettled(
     Array.from({ length: batchSize + 1 }, (_, i) =>
-      write({ action: 'trash', id: String(i + 1) }),
+      write({ action: 'trash', cid: '0', id: String(i + 1) }),
     ),
   );
   assert.equal(calls.length, 1);
@@ -191,8 +196,8 @@ test('rate limit after backup stops flatten before any further read or write', a
       }) as T;
     }
     assert.equal(cmd.type, 'drive');
-    if (cmd.action === 'rename') {
-      name = cmd.name;
+    if (cmd.action === 'renames') {
+      name = cmd.items[0]!.name;
       return true as T;
     }
     assert.equal(cmd.action, 'move');

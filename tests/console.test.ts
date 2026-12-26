@@ -9,6 +9,7 @@ test('paths use all pages and reject ambiguous or unsafe operations before writi
   const shell = createConsole(async <T>(cmd: Command) => {
     assert.equal(cmd.type, 'explorer:list');
     const { cid, offset } = cmd;
+    assert.equal(cmd.limit, 1150);
     const data =
       cid === '0'
         ? [{ cid: '7', n: 'work' }]
@@ -53,12 +54,13 @@ test('trash uses only the recycle endpoint, never retries an uncertain write or 
   const cmd = {
     type: 'drive',
     action: 'trash',
+    cid: '0',
     id: '9007199254740993',
   } as const;
   await assert.rejects(drive(cmd, request), /outcome unknown/);
   await assert.rejects(drive({ ...cmd, id: '0' }, request), /Invalid/);
   assert.deepEqual(calls, [
-    'POST https://webapi.115.com/rb/delete fid=9007199254740993 include',
+    'POST https://webapi.115.com/rb/delete fid%5B0%5D=9007199254740993&pid=0&ignore_warn=0&format=json include',
   ]);
 });
 
@@ -117,4 +119,25 @@ test('interactive commands display once, raw commands keep byte counts and skip 
     ['/Docs/Work', '/Docs/Work', '/'],
   );
   assert.equal(lookups, 1);
+});
+test('search uses the scoped Web query and native pagination', async () => {
+  await drive(
+    { type: 'drive', action: 'search', cid: '7', keyword: 'a b', offset: 50 },
+    async (input) => {
+      const url = new URL(String(input));
+      assert.equal(url.pathname, '/files/search');
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        aid: '1',
+        cid: '7',
+        search_value: 'a b',
+        offset: '50',
+        limit: '50',
+        type: '0',
+        count_folders: '1',
+        resp_ver: '0',
+        format: 'json',
+      });
+      return Response.json({ state: true, data: [], count: 50 });
+    },
+  );
 });

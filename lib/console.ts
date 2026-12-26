@@ -79,7 +79,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       const offset = entries.length;
       const page = await request<PageData>(
         keyword === undefined
-          ? { type: 'explorer:list', cid, offset, limit: 200 }
+          ? { type: 'explorer:list', cid, offset, limit: 1150 }
           : { type: 'drive', action: 'search', cid, keyword, offset },
       );
       if (keyword === undefined && (page.path.at(-1)?.cid ?? '0') !== cid)
@@ -179,9 +179,9 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
   const move = (id: string | string[], cid: string) =>
     request({ type: 'drive', action: 'move', id, cid });
   const rename = (id: string, name: string) =>
-    request({ type: 'drive', action: 'rename', id, name });
-  const trash = (id: string | string[]) =>
-    request({ type: 'drive', action: 'trash', id });
+    request({ type: 'drive', action: 'renames', items: [{ id, name }] });
+  const trash = (id: string | string[], cid: string) =>
+    request({ type: 'drive', action: 'trash', cid, id });
   async function transfer(src: string, dest: string, copy: boolean) {
     const get = snapshot();
     const from = await source(src, get);
@@ -226,7 +226,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       await write({ action: 'rename', id, cid: stage?.id ?? cid, name });
     if (stage) {
       await write({ action: 'move', id, cid, name });
-      if (!(await list(stage.id)).length) await trash(stage.id);
+      if (!(await list(stage.id)).length) await trash(stage.id, cid);
     }
     if (match(await read(cid), name)?.id !== id)
       throw Error('Cannot verify result. Check destination.');
@@ -343,7 +343,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     },
     async rm<R extends boolean = false>(path: string, options?: Options<R>) {
       const { entry, cid } = await source(path);
-      const batched = await write({ action: 'trash', id: entry.id });
+      const batched = await write({ action: 'trash', cid, id: entry.id });
       if (batched && (await read(cid)).some((e) => e.id === entry.id))
         throw Error('Cannot verify trash: ' + path);
       return present(

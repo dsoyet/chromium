@@ -4,9 +4,8 @@ export type DriveCommand = { type: 'drive' } & (
   | { action: 'search'; cid: string; keyword: string; offset: number }
   | { action: 'mkdir'; cid: string; name: string }
   | { action: 'move' | 'copy'; id: string | string[]; cid: string }
-  | { action: 'rename'; id: string; name: string }
   | { action: 'renames'; items: { id: string; name: string }[] }
-  | { action: 'trash'; id: string | string[] }
+  | { action: 'trash'; cid: string; id: string | string[] }
 );
 
 // Client policy, not a server limit.
@@ -25,7 +24,9 @@ export function checkAccess(
   data?: Record<string, unknown>,
 ) {
   const { status } = response;
-  const code = Number(data?.errno || data?.errcode || data?.code);
+  const code = Number(
+    data?.errno || data?.errNo || data?.errcode || data?.code,
+  );
   if (
     [401, 403, 405, 429, 503].includes(status) ||
     [401, 403, 405, 429, 911, 990001, 990005, 990009, 990019].includes(code) ||
@@ -54,9 +55,7 @@ function checkedIds(values: string | string[]) {
   return ids.map((value) => checkedId(value));
 }
 function fields(ids: string[]): Record<string, string> {
-  return ids.length === 1
-    ? { fid: ids[0]! }
-    : Object.fromEntries(ids.map((id, i) => ['fid[' + i + ']', id]));
+  return Object.fromEntries(ids.map((id, i) => ['fid[' + i + ']', id]));
 }
 
 function checkedId(value: string, root = false) {
@@ -96,12 +95,12 @@ export async function drive(cmd: DriveCommand, request = fetch) {
           ? 'Write outcome unknown. Check 115 before retrying.'
           : '115 search failed',
       );
-    if (!(data.state === true || data.state === 1 || data.success === true))
+    if (data.state !== true)
       throw Error(
         '115 rejected ' +
           cmd.action +
           ' (' +
-          (data.errno ?? data.errcode ?? data.code ?? 'unknown') +
+          (data.errno ?? data.errNo ?? data.errcode ?? data.code ?? 'unknown') +
           ')',
       );
     return data;
@@ -125,7 +124,11 @@ export async function drive(cmd: DriveCommand, request = fetch) {
         cid: checkedId(cmd.cid, true),
         search_value: cmd.keyword,
         offset: String(cmd.offset),
-        limit: '100',
+        limit: '50',
+        type: '0',
+        count_folders: '1',
+        resp_ver: '0',
+        format: 'json',
       }).toString();
       return parsePage(await send(url));
     }
@@ -134,7 +137,7 @@ export async function drive(cmd: DriveCommand, request = fetch) {
         pid: checkedId(cmd.cid, true),
         cname: checkedName(cmd.name),
       });
-      return id(result.cid ?? result.data?.cid);
+      return id(result.cid);
     }
     case 'move':
     case 'copy': {
@@ -142,6 +145,7 @@ export async function drive(cmd: DriveCommand, request = fetch) {
       const args: Record<string, string> = {
         ...fields(ids),
         pid: checkedId(cmd.cid, true),
+        format: 'json',
       };
       if (cmd.action === 'move')
         args.conflict_policy = JSON.stringify(
@@ -150,23 +154,27 @@ export async function drive(cmd: DriveCommand, request = fetch) {
       await write('/files/' + cmd.action, args);
       return true;
     }
-    case 'rename':
     case 'renames': {
-      const items = cmd.action === 'rename' ? [cmd] : cmd.items;
+      const { items } = cmd;
       checkedIds(items.map((item) => item.id));
-      await write(
-        '/files/batch_rename',
-        Object.fromEntries(
+      await write('/files/batch_rename', {
+        format: 'json',
+        ...Object.fromEntries(
           items.map(({ id, name }) => [
             'files_new_name[' + id + ']',
             checkedName(name),
           ]),
         ),
-      );
+      });
       return true;
     }
     case 'trash':
-      await write('/rb/delete', fields(checkedIds(cmd.id)));
+      await write('/rb/delete', {
+        ...fields(checkedIds(cmd.id)),
+        pid: checkedId(cmd.cid, true),
+        ignore_warn: '0',
+        format: 'json',
+      });
       return cmd.id;
     default:
       throw Error('Unknown file operation');
