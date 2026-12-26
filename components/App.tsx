@@ -9,7 +9,6 @@ import {
 } from 'solid-js';
 import { storage } from 'wxt/utils/storage';
 import { ask, hostAction, embedded } from '../lib/embedded';
-import { browser } from 'wxt/browser';
 import { fetchFiles, genCovers, requestStats } from '../lib/api';
 import { createCoverSources } from '../lib/cover-sources';
 import {
@@ -294,17 +293,6 @@ export default function App(props: {
               </button>
               <button type="button" class="explorer-action" onClick={official}>
                 115 官方界面
-              </button>
-              <button
-                type="button"
-                class="explorer-action"
-                onClick={() =>
-                  void browser.runtime
-                    .sendMessage({ type: 'prg:open-settings' })
-                    .catch(() => {})
-                }
-              >
-                PRG 设置
               </button>
               <Show
                 when={

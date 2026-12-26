@@ -15,11 +15,10 @@ const manifest = JSON.parse(
   await readFile(join(extension, 'manifest.json'), 'utf8'),
 );
 assert.equal(manifest.manifest_version, 3);
-assert.deepEqual(manifest.permissions, ['storage', 'alarms']);
+assert.deepEqual(manifest.permissions, ['storage']);
 assert.deepEqual(manifest.host_permissions, [
   'https://*.115.com/*',
   'https://cdnfhnfile.115cdn.net/*',
-  'https://fhnfile.oss-cn-shenzhen.aliyuncs.com/*',
 ]);
 assert.equal(manifest.content_scripts[0].world, 'ISOLATED');
 assert.equal(manifest.content_scripts[0].all_frames, true);
@@ -260,7 +259,10 @@ try {
                       ];
           return Response.json({
             state: true,
-            count: cid === '0' ? 120 : data.length,
+            count:
+              cid === '0' && url.searchParams.get('limit') === '100'
+                ? 120
+                : data.length,
             data,
             path,
           });
@@ -276,20 +278,16 @@ try {
     (await context.waitForEvent('serviceworker'));
   await seedLegacy(worker);
   assert.equal(await stubLibrary(worker), 'Gallery');
-  await page.goto(new URL(manifest.options_ui.page, worker.url()).href);
-  assert.equal(await page.title(), 'Gallery · PRG 设置');
-  await page.locator('#settings button:enabled').waitFor();
-  assert.equal(await page.locator('#enabled').isChecked(), false);
-  const providerId = await page.locator('#providerId').inputValue();
-  assert.match(providerId, /^cloud115\.[a-f0-9]{32}$/);
-  assert.ok(
-    await page.evaluate(async () =>
-      (await indexedDB.databases()).some((db) => db.name === 'cloud115-prg'),
-    ),
+  assert.equal(manifest.options_ui, undefined);
+  await page.goto(new URL('/local.html', worker.url()).href);
+  assert.deepEqual(await page.evaluate(() => window.pwd()), {
+    id: '0',
+    path: '/',
+  });
+  assert.equal(
+    await page.evaluate(async () => (await window.ls('/样本目录')).length),
+    5,
   );
-  await page.reload();
-  await page.locator('#settings button:enabled').waitFor();
-  assert.equal(await page.locator('#providerId').inputValue(), providerId);
   assert.equal(
     await worker.evaluate(() =>
       globalThis.chrome.permissions.contains({
@@ -305,6 +303,8 @@ try {
   const grid = host.locator('[data-explorer-grid]');
   await page.bringToFront();
   await grid.waitFor();
+  assert.equal(await page.evaluate(() => typeof window.pwd), 'undefined');
+  assert.equal(await grid.evaluate(() => typeof window.pwd), 'undefined');
   await grid.locator('[title="115网盘"]').dispatchEvent('click');
   await grid.locator('[title="样本目录"]').waitFor({ timeout: 2500 });
   assert.equal(await grid.locator('button').count(), 2);

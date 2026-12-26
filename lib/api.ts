@@ -13,7 +13,7 @@ export const [requestStats, setRequestStats] = createSignal({
   hits: 0,
 });
 
-async function request<T>(message: Command): Promise<T> {
+export async function request<T>(message: Command): Promise<T> {
   const reply: { value?: T; error?: string; network?: number } | undefined =
     await browser.runtime.sendMessage(message);
   const counted = reply?.network ?? 0;

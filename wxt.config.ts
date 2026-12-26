@@ -11,14 +11,13 @@ export default defineConfig({
     name: 'Gallery',
     action: { default_title: 'Open 115 Cloud Explorer' },
     minimum_chrome_version: '125',
-    permissions: ['storage', 'alarms'],
+    permissions: ['storage'],
     web_accessible_resources: [
       { resources: ['local.html'], matches: ['https://115.com/*'] },
     ],
     host_permissions: [
       'https://*.115.com/*',
       'https://cdnfhnfile.115cdn.net/*',
-      'https://fhnfile.oss-cn-shenzhen.aliyuncs.com/*',
     ],
   },
   vite: () => ({ build: { target: 'chrome125' } }),

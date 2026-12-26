@@ -1,6 +1,8 @@
+import type { DriveCommand } from './drive';
 import { API, directoryUrl, id, PAGE_SIZE, parsePage } from './model.ts';
 
 export type Command =
+  | DriveCommand
   | { type: 'explorer:video'; pickcode: string }
   | { type: 'explorer:subtitle'; pickcode: string }
   | { type: 'explorer:list'; cid: string; offset: number; limit: number }
@@ -9,15 +11,6 @@ export type Command =
 
 export const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-export class DirectoryError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 export async function list(
   cid: string,
@@ -31,8 +24,7 @@ export async function list(
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok)
-    throw new DirectoryError(response.status, '115 目录服务未响应。');
+  if (!response.ok) throw new Error('115 目录服务未响应。');
   return parsePage(await response.json());
 }
 
@@ -46,33 +38,23 @@ export function queuedList(
   offset: number,
   limit: number,
   request: typeof fetch,
-  signal?: AbortSignal,
 ) {
   if (queuedDirectories >= 32)
-    return Promise.reject(
-      new DirectoryError(429, '115 目录队列已满，请稍后重试。'),
-    );
+    return Promise.reject(new Error('115 目录队列已满，请稍后重试。'));
   queuedDirectories++;
   const result = directoryQueue
     .then(async () => {
-      signal?.throwIfAborted();
       if (Date.now() < directoryBlockedUntil)
-        throw new DirectoryError(429, '115 目录请求受限，请稍后重试。');
+        throw new Error('115 目录请求受限，请稍后重试。');
       const wait = nextDirectoryRead - Date.now();
       if (wait > 0) await pause(wait);
-      signal?.throwIfAborted();
       nextDirectoryRead = Date.now() + 300;
       return list(cid, offset, limit, async (input, options) => {
-        const response = await request(
-          input,
-          signal && options?.signal
-            ? { ...options, signal: AbortSignal.any([signal, options.signal]) }
-            : options,
-        );
+        const response = await request(input, options);
         const retryAfter = response.status === 429 || response.status === 503;
         if (retryAfter) {
           directoryBlockedUntil = Date.now() + 60_000;
-          throw new DirectoryError(429, '115 目录请求受限，请稍后重试。');
+          throw new Error('115 目录请求受限，请稍后重试。');
         }
         return response;
       });

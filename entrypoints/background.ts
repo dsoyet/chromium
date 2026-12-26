@@ -3,10 +3,9 @@ import { generate, queuedList } from '../lib/backend';
 import { thumbnail } from '../lib/cover-cache';
 import { fileRoute } from '../lib/model';
 import { readSubtitle, readVideo } from '../lib/playback';
-import { startPrg } from '../lib/prg/background';
+import { drive, type DriveCommand } from '../lib/drive';
 
 export default defineBackground(() => {
-  startPrg();
   const openLocal = () =>
     browser.tabs.create({ url: browser.runtime.getURL('/local.html') });
   browser.action.onClicked.addListener(() => {
@@ -14,12 +13,13 @@ export default defineBackground(() => {
   });
   let covering = false;
   browser.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
+    const local =
+      sender.url?.split('#')[0] === browser.runtime.getURL('/local.html');
     if (
       sender.id !== browser.runtime.id ||
       !sender.tab ||
       !sender.url ||
-      (!fileRoute(sender.url) &&
-        sender.url.split('#')[0] !== browser.runtime.getURL('/local.html')) ||
+      (!local && !fileRoute(sender.url)) ||
       typeof raw !== 'object' ||
       raw === null ||
       !('type' in raw)
@@ -35,13 +35,6 @@ export default defineBackground(() => {
       void browser.tabs.sendMessage(sender.tab.id, msg).catch(() => {});
       return;
     }
-    if (msg.type === 'prg:open-settings') {
-      void browser.runtime.openOptionsPage().then(
-        () => reply(true),
-        () => reply(false),
-      );
-      return true;
-    }
     let network = 0;
     const countedFetch: typeof fetch = (input, options) => {
       network++;
@@ -49,7 +42,10 @@ export default defineBackground(() => {
     };
     let operation: Promise<unknown>;
     try {
-      if (
+      if (msg.type === 'drive') {
+        if (!local || sender.frameId !== 0) return;
+        operation = drive(raw as DriveCommand, countedFetch);
+      } else if (
         typeof msg.pickcode === 'string' &&
         (msg.type === 'explorer:video' || msg.type === 'explorer:subtitle')
       ) {
@@ -94,7 +90,8 @@ export default defineBackground(() => {
       (error: unknown) => {
         reply({
           error:
-            error instanceof Error && /[\u4e00-\u9fff]/.test(error.message)
+            error instanceof Error &&
+            (msg.type === 'drive' || /[\u4e00-\u9fff]/.test(error.message))
               ? error.message
               : '无法连接 115，请检查登录状态或网络后重试。',
           network,

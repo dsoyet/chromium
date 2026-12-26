@@ -26,7 +26,7 @@ WXT 在 `127.0.0.1:3000` 提供热更新。可从 `http://127.0.0.1:9335/json/li
 
 ## 验证和构建
 
-安装 Task 后可用 `task verify` 依次执行类型检查、单元测试、正式构建和浏览器端到端测试。也可直接用 Bun 分步执行，按需打包。
+安装 Task 后可用 `task format` 格式化代码，用 `task verify` 依次执行格式检查、类型检查、单元测试、正式构建和浏览器端到端测试。也可直接用 Bun 分步执行，按需打包。
 
 ```powershell
 bun run typecheck
@@ -36,13 +36,45 @@ bun run test:browser
 bun run zip
 ```
 
-`test:browser` 使用最近一次正式构建，在独立临时资料中启动 115 浏览器，使用模拟网盘接口和合成视频。测试时请保留浏览器窗口。无需登录或启动 PRG。
+`test:browser` 使用最近一次正式构建，在独立临时资料中启动 115 浏览器，使用模拟网盘接口和合成视频。测试时请保留浏览器窗口。无需登录。
+
+`task live` 会重新构建，并通过开发 Runner 使用已登录的 115 浏览器 Profile。运行前先退出 115 浏览器。此任务会**真实写入网盘**，在根目录创建随机命名的 `gallery-e2e-<UUID>` 目录，上传随机文本，验证八个 Console 函数并将测试目录移入回收站。任务不会清空回收站。若测试被中断，请按终端输出核对测试目录。
 
 在 115 浏览器扩展管理页开启开发者模式，选择“加载已解压的扩展程序”，指向 `.output/chrome-mv3`。也可解压 `.output/gallery-0.4.3-chrome.zip` 后加载包含 `manifest.json` 的目录。正式扩展不需要开发服务器或 CDP。
 
 升级已解压的扩展时，请在原 Profile 中沿用原加载目录并点击“重新加载”。更换目录可能改变扩展 ID，导致原配置、挂载记录和封面缓存无法访问。Gallery 不自动跨 ID 或 Profile 迁移数据。
 
-打开 `https://115.com/storage/allfiles` 进入统一 Explorer，或点击扩展图标打开独立页面。要直接进入 115 官方界面，请将旧书签的网址片段改为 `#gallery-official`。新安装默认关闭 PRG，需要时可在扩展选项中配置并启用。
+打开 `https://115.com/storage/allfiles` 进入统一 Explorer，或点击扩展图标打开独立页面。要直接进入 115 官方界面，请将旧书签的网址片段改为 `#gallery-official`。
+
+## DevTools Console
+
+登录 115，点击 Gallery 扩展图标，在打开的独立扩展页（`chrome-extension://…/local.html`）按 F12，选择 Console 的顶层上下文。函数只操作当前账号的 115 网盘。普通网页、嵌入式 Explorer 和本地挂载目录不提供这些操作。
+
+每个页面从 `/` 开始，工作目录与界面独立，刷新页面后重置。使用 JavaScript 字符串表示路径，支持绝对路径、相对路径、`.`、`..`，不展开通配符。以下示例可按实际目录名修改。
+
+```js
+await pwd()                       // { id: '0', path: '/' }
+console.table(await ls())
+await cd('/视频')
+const clips = (await ls('./素材')).filter(f => !f.directory && f.name.endsWith('.mp4'))
+clips.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+await find('旅行')                // 搜索当前目录及其子目录
+await cd('..')
+```
+
+写入会立即生效。以下示例假定当前目录有 `旅行.mp4` 且尚无 `演示` 目录。
+
+```js
+await mkdir('演示')
+await cp('旅行.mp4', '演示/')
+await mv('演示/旅行.mp4', '演示/副本.mp4')
+await rm('演示/副本.mp4')
+await rm('演示')
+```
+
+- `ls` 和 `find` 返回对象数组，ID 为字符串。遇到同名歧义会报错。搜索依赖 115 索引，刚写入的内容可能延迟出现。批量写入请用 `for…of` 逐次 `await`。
+- `mv` 和 `cp` 的目标可以是已有目录或新路径，已有文件不覆盖。`cp` 仅复制文件。若目标目录已有源文件名，复制到新名称时会借用随机命名的 `Gallery-copy-<UUID>` 子目录，用完后回收空目录。
+- `rm` 将文件或目录及其内容移入回收站。不能移动或回收当前目录及其祖先。多步操作可能部分完成，报错时请先用 `ls` 检查源目录和目标目录，再决定是否重试。界面可用“刷新”查看变更。
 
 ## 本地目录授权
 
