@@ -54,6 +54,125 @@ async function seed(page: Page, cid: string, filename = 'gallery-fixture.txt') {
   return filename;
 }
 
+async function countCalls(worker: Worker) {
+  const stats = await worker.evaluateHandle(() => {
+    const send = globalThis.fetch;
+    const calls: Record<string, number> = {};
+    globalThis.fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'webapi.115.com')
+        calls[url.pathname] = (calls[url.pathname] ?? 0) + 1;
+      return send(input, init);
+    };
+    return () => {
+      globalThis.fetch = send;
+      return calls;
+    };
+  });
+
+  return () => stats.evaluate((stop) => stop());
+}
+
+function compareCalls(
+  name: string,
+  before: Record<string, number>,
+  after: Record<string, number>,
+) {
+  const total = (counts: Record<string, number>) =>
+    Object.values(counts).reduce((a, b) => a + b, 0);
+  console.log(name, total(before), '->', total(after), { before, after });
+  assert.ok(total(after) < total(before));
+}
+
+async function testBatch(page: Page, worker: Worker) {
+  await page.evaluate(async () => {
+    await window.mkdir('out');
+    await window.mkdir('other');
+  });
+  const stop = await countCalls(worker);
+  const names = ['one.txt', 'two.txt'];
+  const deleted = await page.evaluate(async (names) => {
+    const opts = { raw: true } as const;
+    const copies = await Promise.all(
+      names.map((n) => window.cp('flat/' + n, 'out', opts)),
+    );
+    const renamed = await Promise.all(
+      names.map((n) => window.mv('out/' + n, 'out/new-' + n, opts)),
+    );
+    const moved = await Promise.all(
+      names.map((n) => window.mv('out/new-' + n, 'other', opts)),
+    );
+    const trashed = await Promise.all(
+      names.map((n) => window.rm('other/new-' + n, opts)),
+    );
+    return { copies, renamed, moved, trashed };
+  }, names);
+  const calls = await stop();
+  // Same two files, executed sequentially by the 7e3966d Console.
+  compareCalls(
+    'copy/rename/move/trash',
+    {
+      '/files': 37,
+      '/files/copy': 2,
+      '/files/batch_rename': 2,
+      '/files/move': 2,
+      '/rb/delete': 2,
+    },
+    calls,
+  );
+  for (const endpoint of [
+    '/files/copy',
+    '/files/batch_rename',
+    '/files/move',
+    '/rb/delete',
+  ])
+    assert.equal(calls[endpoint], 1, endpoint);
+  const ids = deleted.copies.map((e) => e.id);
+  assert.equal(new Set(ids).size, 2);
+  for (const group of [deleted.renamed, deleted.moved, deleted.trashed])
+    assert.deepEqual(
+      group.map((e) => e.id),
+      ids,
+    );
+  assert.equal(
+    await page.evaluate(
+      async () => (await window.ls('other', { raw: true })).length,
+    ),
+    0,
+  );
+  // Simulate one stale source with an ID just recycled by this test.
+  const stale = ids[1]!;
+  await worker.evaluate((stale) => {
+    const send = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (
+        new URL(String(input)).pathname === '/files/copy' &&
+        init?.body instanceof URLSearchParams &&
+        init.body.has('fid[1]')
+      ) {
+        globalThis.fetch = send;
+        init.body.set('fid[1]', stale);
+      }
+      return send(input, init);
+    };
+  }, stale);
+  const partial = await page.evaluate(async (names) => {
+    const opts = { raw: true } as const;
+    const results = await Promise.allSettled(
+      names.map((n) => window.cp('flat/' + n, 'out', opts)),
+    );
+    return {
+      statuses: results.map((r) => r.status),
+      files: (await window.ls('out', opts)).map((e) => e.name),
+    };
+  }, names);
+  assert.deepEqual(partial, {
+    statuses: ['fulfilled', 'rejected'],
+    files: ['one.txt'],
+  });
+  console.log('PASS: batched copy, rename, move, recycle and partial copy');
+}
+
 async function testFlatten(page: Page, worker: Worker, base: string) {
   const mkdir = (path: string) =>
     page.evaluate((name) => window.mkdir(name, { raw: true }), path);
@@ -103,6 +222,9 @@ async function testFlatten(page: Page, worker: Worker, base: string) {
   await seed(page, b.id);
   const last = (await ls('B'))[0]!;
   await seed(page, a.id, 'sibling.txt');
+  await seed(page, a.id, 'one.txt');
+  await seed(page, deep.id, 'two.txt');
+  await seed(page, b.id, 'three.txt');
   const unique = (await ls('A')).find((e) => e.name === 'sibling.txt')!;
   await page.evaluate(() => window.cd('..'));
   const target = '/' + base + '/flat';
@@ -113,7 +235,7 @@ async function testFlatten(page: Page, worker: Worker, base: string) {
       { target, dryRun },
     );
   const preview = await run(true);
-  assert.equal(preview.moved, 3);
+  assert.equal(preview.moved, 6);
   assert.equal(preview.overwritten, 2);
   assert.equal(preview.removed, 3);
   assert.deepEqual(
@@ -130,11 +252,31 @@ async function testFlatten(page: Page, worker: Worker, base: string) {
     (await ls('flat')).find((e) => e.name === filename)?.id,
     original.id,
   );
+  const stop = await countCalls(worker);
   const result = await run(false);
+  const calls = await stop();
+  // Measured on 7e3966d with this exact fixture (setup and preview excluded).
+  compareCalls(
+    'flatten',
+    {
+      '/files': 29,
+      '/files/move': 6,
+      '/files/batch_rename': 2,
+      '/rb/delete': 5,
+    },
+    calls,
+  );
+  if (result.failed)
+    console.log(
+      'Flatten errors',
+      result.actions.filter((a) => a.action === 'error'),
+    );
   assert.equal(result.failed, 0, JSON.stringify(result.actions));
+  assert.equal(calls['/files/move'], 3);
+  assert.equal(calls['/rb/delete'], 4);
   assert.deepEqual(result.actions, preview.actions);
   const files = await ls('flat');
-  assert.equal(files.length, 2);
+  assert.equal(files.length, 5);
   assert.equal(files.find((e) => e.name === filename)?.id, last.id);
   assert.equal(files.find((e) => e.name === 'sibling.txt')?.id, unique.id);
   assert.equal(await page.evaluate(() => window.pwd()), '/' + base);
@@ -150,8 +292,27 @@ try {
     'http://127.0.0.1:' + (process.env.GALLERY_CDP_PORT || 9335),
   );
   const context = browser.contexts()[0]!;
+  // Chromium can reuse an older MV3 worker for an unpacked extension.
+  const workerUrl = new URL('/background.js', galleryPage).href;
+  const startup = await context.newPage();
+  await startup.goto(galleryPage);
+  const old = context.serviceWorkers().find((w) => w.url() === workerUrl);
+  assert.ok(old);
+  const closed = old.waitForEvent('close', { timeout: 10000 });
+  const ready = context.waitForEvent('serviceworker', {
+    predicate: (w) => w.url() === workerUrl,
+    timeout: 12000,
+  });
+  await old.evaluate('setTimeout(()=>chrome.runtime.reload(),50)');
+  await closed;
+  const worker = await ready;
   const page = await context.newPage();
   await page.goto(galleryPage);
+  const check = (await page.evaluate(
+    "chrome.runtime.sendMessage({type:'drive',action:'renames',items:[]})",
+  )) as { network: number; error: string };
+  assert.equal(check.network, 0);
+  assert.equal(check.error, 'Invalid 115 batch');
   assert.deepEqual(await page.evaluate(() => window.pwd({ raw: true })), {
     path: '/',
     id: '0',
@@ -252,11 +413,9 @@ try {
         false,
       );
     }
-    const worker = context
-      .serviceWorkers()
-      .find((w) => w.url() === new URL('/background.js', galleryPage).href);
-    assert.ok(worker);
+
     await testFlatten(page, worker, dir);
+    await testBatch(page, worker);
   } catch (error) {
     console.error('Live check failed', error);
     throw error;

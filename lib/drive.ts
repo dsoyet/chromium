@@ -3,10 +3,61 @@ import { API, id, parsePage } from './model.ts';
 export type DriveCommand = { type: 'drive' } & (
   | { action: 'search'; cid: string; keyword: string; offset: number }
   | { action: 'mkdir'; cid: string; name: string }
-  | { action: 'move' | 'copy'; id: string; cid: string }
+  | { action: 'move' | 'copy'; id: string | string[]; cid: string }
   | { action: 'rename'; id: string; name: string }
-  | { action: 'trash'; id: string }
+  | { action: 'renames'; items: { id: string; name: string }[] }
+  | { action: 'trash'; id: string | string[] }
 );
+
+// Client policy, not a server limit.
+export const batchSize = 50;
+export class AccessLimit extends Error {
+  constructor(
+    message?: string,
+    readonly cooldown = 60_000,
+  ) {
+    super(message);
+  }
+}
+
+export function checkAccess(
+  response: Response,
+  data?: Record<string, unknown>,
+) {
+  const { status } = response;
+  const code = Number(data?.errno || data?.errcode || data?.code);
+  if (
+    [401, 403, 405, 429, 503].includes(status) ||
+    [401, 403, 405, 429, 911, 990001, 990005, 990009, 990019].includes(code) ||
+    /访问受限|操作频繁|访问频繁|请求过于频繁|稍后再试|安全验证/.test(
+      String(data?.error || data?.message || ''),
+    )
+  ) {
+    const retry = response.headers.get('Retry-After');
+    const wait =
+      retry && !/^\d+$/.test(retry)
+        ? Date.parse(retry) - Date.now()
+        : Number(retry) * 1000;
+    throw new AccessLimit(
+      '115 access restricted or busy (' +
+        (code || status) +
+        '). Stopped. Check results before retrying.',
+      Math.max(60_000, wait || 0),
+    );
+  }
+}
+
+function checkedIds(values: string | string[]) {
+  const ids = Array.isArray(values) ? values : [values];
+  if (!ids.length || ids.length > batchSize || new Set(ids).size !== ids.length)
+    throw Error('Invalid 115 batch');
+  return ids.map((value) => checkedId(value));
+}
+function fields(ids: string[]): Record<string, string> {
+  return ids.length === 1
+    ? { fid: ids[0]! }
+    : Object.fromEntries(ids.map((id, i) => ['fid[' + i + ']', id]));
+}
 
 function checkedId(value: string, root = false) {
   if (typeof value !== 'string' || !id(value) || (!root && /^0+$/.test(value)))
@@ -38,6 +89,7 @@ export async function drive(cmd: DriveCommand, request = fetch) {
       signal: AbortSignal.timeout(9000),
     }).catch(() => null);
     const data = await response?.json().catch(() => null);
+    if (response) checkAccess(response, data);
     if (!response?.ok || !data)
       throw Error(
         form
@@ -86,25 +138,35 @@ export async function drive(cmd: DriveCommand, request = fetch) {
     }
     case 'move':
     case 'copy': {
-      const fid = checkedId(cmd.id);
+      const ids = checkedIds(cmd.id);
       const args: Record<string, string> = {
-        fid,
+        ...fields(ids),
         pid: checkedId(cmd.cid, true),
       };
       if (cmd.action === 'move')
-        args.conflict_policy = JSON.stringify({
-          [fid]: { action: 'keep_both' },
-        });
+        args.conflict_policy = JSON.stringify(
+          Object.fromEntries(ids.map((id) => [id, { action: 'keep_both' }])),
+        );
       await write('/files/' + cmd.action, args);
       return true;
     }
     case 'rename':
-      await write('/files/batch_rename', {
-        ['files_new_name[' + checkedId(cmd.id) + ']']: checkedName(cmd.name),
-      });
-      return cmd.id;
+    case 'renames': {
+      const items = cmd.action === 'rename' ? [cmd] : cmd.items;
+      checkedIds(items.map((item) => item.id));
+      await write(
+        '/files/batch_rename',
+        Object.fromEntries(
+          items.map(({ id, name }) => [
+            'files_new_name[' + id + ']',
+            checkedName(name),
+          ]),
+        ),
+      );
+      return true;
+    }
     case 'trash':
-      await write('/rb/delete', { fid: checkedId(cmd.id) });
+      await write('/rb/delete', fields(checkedIds(cmd.id)));
       return cmd.id;
     default:
       throw Error('Unknown file operation');

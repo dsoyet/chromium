@@ -1,9 +1,9 @@
 import { browser } from 'wxt/browser';
-import { generate, queuedList } from '../lib/backend';
+import { generate, list, queued } from '../lib/backend';
 import { thumbnail } from '../lib/cover-cache';
 import { fileRoute } from '../lib/model';
 import { readSubtitle, readVideo } from '../lib/playback';
-import { drive, type DriveCommand } from '../lib/drive';
+import { AccessLimit, drive, type DriveCommand } from '../lib/drive';
 
 export default defineBackground(() => {
   const openLocal = () =>
@@ -44,7 +44,8 @@ export default defineBackground(() => {
     try {
       if (msg.type === 'drive') {
         if (!local || sender.frameId !== 0) return;
-        operation = drive(raw as DriveCommand, countedFetch);
+        const cmd = raw as DriveCommand;
+        operation = queued(() => drive(cmd, countedFetch), cmd.action);
       } else if (
         typeof msg.pickcode === 'string' &&
         (msg.type === 'explorer:video' || msg.type === 'explorer:subtitle')
@@ -59,7 +60,8 @@ export default defineBackground(() => {
         typeof msg.offset === 'number' &&
         typeof msg.limit === 'number'
       ) {
-        operation = queuedList(msg.cid, msg.offset, msg.limit, countedFetch);
+        const { cid, offset, limit } = msg;
+        operation = queued(() => list(cid, offset, limit, countedFetch));
       } else if (
         msg.type === 'explorer:covers' &&
         typeof msg.cid === 'string' &&
@@ -89,9 +91,12 @@ export default defineBackground(() => {
       (value) => reply({ value, network }),
       (error: unknown) => {
         reply({
+          restricted: error instanceof AccessLimit,
           error:
             error instanceof Error &&
-            (msg.type === 'drive' || /[\u4e00-\u9fff]/.test(error.message))
+            (error instanceof AccessLimit ||
+              msg.type === 'drive' ||
+              /[\u4e00-\u9fff]/.test(error.message))
               ? error.message
               : '无法连接 115，请检查登录状态或网络后重试。',
           network,

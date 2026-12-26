@@ -1,4 +1,4 @@
-import type { DriveCommand } from './drive';
+import { AccessLimit, checkAccess, type DriveCommand } from './drive';
 import { API, directoryUrl, id, PAGE_SIZE, parsePage } from './model.ts';
 
 export type Command =
@@ -24,45 +24,46 @@ export async function list(
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
   });
+  checkAccess(response);
   if (!response.ok) throw new Error('115 目录服务未响应。');
-  return parsePage(await response.json());
+  const data = await response.json();
+  checkAccess(response, data);
+  return parsePage(data);
 }
 
-let directoryQueue = Promise.resolve();
-let nextDirectoryRead = 0;
-let directoryBlockedUntil = 0;
-let queuedDirectories = 0;
+// All Console requests and Explorer listings share one paced queue.
+let tail = Promise.resolve();
+let nextRequest = 0;
+let blockedUntil = 0;
+let pending = 0;
+const nextWrite = new Map<string, number>();
 
-export function queuedList(
-  cid: string,
-  offset: number,
-  limit: number,
-  request: typeof fetch,
-) {
-  if (queuedDirectories >= 32)
-    return Promise.reject(new Error('115 目录队列已满，请稍后重试。'));
-  queuedDirectories++;
-  const result = directoryQueue
+export function queued<T>(run: () => Promise<T>, action = 'list') {
+  if (pending >= 32)
+    return Promise.reject(new AccessLimit('115 directory queue full.'));
+  pending++;
+  const result = tail
     .then(async () => {
-      if (Date.now() < directoryBlockedUntil)
-        throw new Error('115 目录请求受限，请稍后重试。');
-      const wait = nextDirectoryRead - Date.now();
+      if (Date.now() < blockedUntil)
+        throw new AccessLimit('115 access restricted. Wait before retrying.');
+      const wait =
+        Math.max(nextRequest, nextWrite.get(action) ?? 0) - Date.now();
       if (wait > 0) await pause(wait);
-      nextDirectoryRead = Date.now() + 300;
-      return list(cid, offset, limit, async (input, options) => {
-        const response = await request(input, options);
-        const retryAfter = response.status === 429 || response.status === 503;
-        if (retryAfter) {
-          directoryBlockedUntil = Date.now() + 60_000;
-          throw new Error('115 目录请求受限，请稍后重试。');
-        }
-        return response;
-      });
+      nextRequest = Date.now() + 300;
+      if (['trash', 'move', 'copy'].includes(action))
+        nextWrite.set(action, Date.now() + 1500);
+      try {
+        return await run();
+      } catch (error) {
+        if (error instanceof AccessLimit)
+          blockedUntil = Date.now() + error.cooldown;
+        throw error;
+      }
     })
     .finally(() => {
-      queuedDirectories--;
+      pending--;
     });
-  directoryQueue = result.then(
+  tail = result.then(
     () => {},
     () => {},
   );

@@ -1,3 +1,4 @@
+import { AccessLimit, batchSize } from './drive';
 import { pause } from './backend';
 import type { Item } from './console';
 
@@ -10,9 +11,9 @@ export interface FlattenOptions<R extends boolean = boolean> {
 interface Operations {
   list(id: string, parentId?: string): Promise<Item[]>;
   match(entries: Item[], name: string): Item | undefined;
-  move(id: string, cid: string): Promise<unknown>;
+  move(id: string | string[], cid: string): Promise<unknown>;
   rename(id: string, name: string): Promise<unknown>;
-  trash(id: string): Promise<unknown>;
+  trash(id: string | string[]): Promise<unknown>;
   protectedDirectory(id: string): boolean;
 }
 
@@ -98,7 +99,7 @@ export async function flattenDirectory(
 
   // Space out recycle requests. Recheck emptiness after waiting, never before.
   let nextTrash = 0;
-  async function recycle(id: string) {
+  async function recycle(id: string | string[]) {
     nextTrash = Date.now() + 1500;
     await ops.trash(id);
   }
@@ -139,6 +140,9 @@ export async function flattenDirectory(
       }
     } catch (error) {
       if (!old) throw error;
+      const hint = '; check ' + prefix + '/' + backup + ' (ID ' + old.id + ')';
+      if (error instanceof AccessLimit)
+        throw new AccessLimit(error.message + hint);
       // A lost response can mean a committed move. Never overwrite either version.
       try {
         const current = await ops.list(target);
@@ -151,24 +155,111 @@ export async function flattenDirectory(
           if (ops.match(await ops.list(target), name)?.id !== old.id)
             throw Error('Cannot verify restore');
         } else if (dest?.id !== old.id) throw Error('Check both versions');
-      } catch {
-        throw Error(
-          message(error) +
-            '; check ' +
-            (prefix + '/' + backup) +
-            ' (ID ' +
-            old.id +
-            ')',
-        );
+      } catch (restoreError) {
+        if (restoreError instanceof AccessLimit)
+          throw new AccessLimit(restoreError.message + hint);
+        throw Error(message(error) + hint);
       }
       throw error;
     }
   }
 
+  // Duplicate basenames are ordered operations even when the target starts empty.
+  const occupied = new Set(entries.map((e) => e.name));
+  const conflicts = new Set<string>();
+  for (const { item } of files) {
+    if (occupied.has(item.name)) conflicts.add(item.name);
+    occupied.add(item.name);
+  }
+
+  const errors = new Map<Step, string>();
+  function failed(step: Step, error: unknown) {
+    if (error instanceof AccessLimit) throw error;
+    errors.set(step, message(error));
+    retained.add(step.parent);
+  }
+
+  function listings() {
+    const pages = new Map<string, Promise<Item[]>>();
+    return (cid: string) => {
+      if (!pages.has(cid)) pages.set(cid, ops.list(cid));
+      return pages.get(cid)!;
+    };
+  }
+
+  // Refresh each affected directory once per batch. A top-level success
+  // response can omit individual items, and an error can follow a partial write.
+  async function batch(steps: Step[], remove: boolean) {
+    for (let i = 0; i < steps.length; i += batchSize) {
+      const part = steps.slice(i, i + batchSize);
+      if (remove) await pace();
+      const ready: Step[] = [];
+      const sources = listings();
+      const before = remove ? [] : await ops.list(target);
+      for (const step of part) {
+        const { item, parent } = step;
+        try {
+          if (remove) {
+            if ((await ops.list(item.id, parent)).length)
+              throw Error('Directory is no longer empty');
+          } else {
+            const source = await sources(parent);
+            if (
+              !source.some(
+                (e) => e.id === item.id && !e.directory && e.name === item.name,
+              )
+            )
+              throw Error('Source changed');
+            if (ops.match(before, item.name))
+              throw Error('Destination changed');
+          }
+          ready.push(step);
+        } catch (error) {
+          failed(step, error);
+        }
+      }
+      if (!ready.length) continue;
+      const ids = ready.map((step) => step.item.id);
+      log((remove ? 'recycling directories: ' : 'moving files: ') + ids.length);
+      let failure;
+      try {
+        if (remove) await recycle(ids);
+        else await ops.move(ids, target);
+      } catch (error) {
+        if (error instanceof AccessLimit) throw error;
+        failure = message(error);
+      }
+      const after = listings();
+      for (const step of ready) {
+        const cid = remove ? step.parent : target;
+        try {
+          const current = await after(cid);
+          const ok = remove
+            ? !current.some((e) => e.id === step.item.id)
+            : ops.match(current, step.item.name)?.id === step.item.id;
+          if (!ok)
+            throw Error(
+              failure ??
+                'Cannot verify ' + (remove ? 'directory removal' : 'move'),
+            );
+        } catch (error) {
+          failed(step, error);
+        }
+      }
+    }
+  }
+
+  if (!dryRun)
+    await batch(
+      files.filter((s) => !conflicts.has(s.item.name)),
+      false,
+    );
   for (const step of files) {
     const { item, parent } = step;
     try {
-      const old = ops.match(entries, item.name);
+      if (errors.has(step)) throw Error(errors.get(step));
+      const conflict = conflicts.has(item.name);
+      const old = conflict ? ops.match(entries, item.name) : undefined;
       if (old && (old.directory || !options.overwrite)) {
         retained.add(parent);
         result.skipped++;
@@ -179,40 +270,46 @@ export async function flattenDirectory(
         );
         continue;
       }
-      if (!dryRun) await relocate(step, old);
+      if (conflict && !dryRun) await relocate(step, old);
       if (old) {
         entries.splice(entries.indexOf(old), 1);
         result.overwritten++;
       }
-      entries.push(item);
+      if (conflict) entries.push(item);
       result.moved++;
       record(step, old ? 'overwrite' : 'move', undefined, old?.id);
     } catch (error) {
-      retained.add(parent);
+      failed(step, error);
       result.failed++;
       record(step, 'error', message(error));
     }
   }
 
+  // Process deeper directories first. Keep the original postorder in the report.
+  const levels = new Map<number, Step[]>();
   for (const step of folders) {
-    const { item, parent } = step;
-    if (retained.has(item.id) || ops.protectedDirectory(item.id)) {
+    const depth = step.path.split('/').length;
+    if (!levels.has(depth)) levels.set(depth, []);
+    levels.get(depth)!.push(step);
+  }
+  const removed = new Set<Step>();
+  for (const depth of [...levels.keys()].sort((a, b) => b - a)) {
+    const eligible = levels.get(depth)!.filter(({ item, parent }) => {
+      if (!retained.has(item.id) && !ops.protectedDirectory(item.id))
+        return true;
       retained.add(parent);
-      continue;
-    }
-    try {
-      if (!dryRun) {
-        await pace();
-        if ((await ops.list(item.id, parent)).length)
-          throw Error('Directory is no longer empty');
-        await recycle(item.id);
-      }
+      return false;
+    });
+    if (!dryRun) await batch(eligible, true);
+    for (const step of eligible) if (!errors.has(step)) removed.add(step);
+  }
+  for (const step of folders) {
+    if (removed.has(step)) {
       result.removed++;
       record(step, 'remove');
-    } catch (error) {
-      retained.add(parent);
+    } else if (errors.has(step)) {
       result.failed++;
-      record(step, 'error', message(error));
+      record(step, 'error', errors.get(step));
     }
   }
   return result;

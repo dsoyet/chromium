@@ -1,3 +1,4 @@
+import { batchWrites } from './batch';
 import { flattenDirectory, type FlattenOptions } from './flatten';
 import { checkedName } from './drive';
 import type { Command } from './backend';
@@ -90,7 +91,34 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       if (!page.data.length) throw Error('Incomplete listing');
     }
   }
-  async function walk(path: string, names = parts(path)) {
+  // Share only active reads across calls. A path resolution also keeps its own
+  // snapshot until preflight ends. All post-write checks start a fresh read.
+  const loading = new Map<string, Promise<Item[]>>();
+  function read(cid: string, keyword?: string) {
+    const key = keyword === undefined ? cid : cid + ':' + keyword;
+    const active = loading.get(key);
+    if (active) return active;
+    const pending = list(cid, keyword).finally(() => {
+      if (loading.get(key) === pending) loading.delete(key);
+    });
+    loading.set(key, pending);
+    return pending;
+  }
+  function snapshot() {
+    const pages = new Map<string, Promise<Item[]>>();
+    return (cid: string) => {
+      if (!pages.has(cid)) pages.set(cid, read(cid));
+      return pages.get(cid)!;
+    };
+  }
+  const write = batchWrites(async (cmd) => {
+    try {
+      return await request(cmd);
+    } finally {
+      loading.clear();
+    }
+  });
+  async function walk(path: string, names = parts(path), get = snapshot()) {
     const stack = path.startsWith('/') ? [root] : [...cwd];
     for (const name of names) {
       if (name === '.') continue;
@@ -98,27 +126,27 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         if (stack.length > 1) stack.pop();
         continue;
       }
-      const next = match(await list(stack.at(-1)!.id), name);
+      const next = match(await get(stack.at(-1)!.id), name);
       if (!next?.directory) throw Error('Directory not found: ' + name);
       stack.push(next);
     }
     return stack;
   }
-  async function lookup(path: string) {
+  async function lookup(path: string, get = snapshot()) {
     const names = parts(path);
     const name = names.pop();
     if (!name || name === '.' || name === '..')
       throw Error('Expected a file or directory name');
-    const parent = await walk(path, names);
+    const parent = await walk(path, names, get);
     const cid = parent.at(-1)!.id;
-    const entries = await list(cid);
+    const entries = await get(cid);
     const entry = match(entries, name);
     if (path.endsWith('/') && entry && !entry.directory)
       throw Error('Not a directory: ' + path);
     return { parent, cid, name, entries, entry };
   }
-  async function source(path: string) {
-    const src = await lookup(path);
+  async function source(path: string, get = snapshot()) {
+    const src = await lookup(path, get);
     if (!src.entry) throw Error('Not found: ' + path);
     const entry = src.entry;
     if (cwd.some((d) => d.id === entry.id))
@@ -135,29 +163,35 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     if (!id || id === '0') throw Error('Missing new directory ID');
     return { id, name, parentId: cid };
   }
-  async function destination(path: string, original: string) {
+  async function destination(path: string, original: string, get: typeof read) {
     const last = parts(path).at(-1);
     let folder;
     if (!last || last === '.' || last === '..' || path.endsWith('/')) {
-      folder = await walk(path);
+      folder = await walk(path, undefined, get);
     } else {
-      const target = await lookup(path);
+      const target = await lookup(path, get);
       if (!target.entry?.directory) return { ...target, folder: target.parent };
       folder = [...target.parent, target.entry];
     }
     const cid = folder.at(-1)!.id;
-    return { folder, cid, name: original, entries: await list(cid) };
+    return { folder, cid, name: original, entries: await get(cid) };
   }
-  const move = (id: string, cid: string) =>
+  const move = (id: string | string[], cid: string) =>
     request({ type: 'drive', action: 'move', id, cid });
   const rename = (id: string, name: string) =>
     request({ type: 'drive', action: 'rename', id, name });
-  const trash = (id: string) => request({ type: 'drive', action: 'trash', id });
+  const trash = (id: string | string[]) =>
+    request({ type: 'drive', action: 'trash', id });
   async function transfer(src: string, dest: string, copy: boolean) {
-    const from = await source(src);
+    const get = snapshot();
+    const from = await source(src, get);
     const file = from.entry;
     if (copy && file.directory) throw Error('Expected a file');
-    const { folder, cid, name, entries } = await destination(dest, file.name);
+    const { folder, cid, name, entries } = await destination(
+      dest,
+      file.name,
+      get,
+    );
     if (folder.some((d) => d.id === file.id))
       throw Error('Cannot move a directory into itself');
     if (match(entries, name)) throw Error('Destination exists: ' + name);
@@ -170,8 +204,8 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     let id = file.id;
     if (copy) {
       const copyParent = stage?.id ?? cid;
-      await request({ type: 'drive', action: 'copy', id, cid: copyParent });
-      const added = match(await list(copyParent), file.name);
+      await write({ action: 'copy', id, cid: copyParent, name: file.name });
+      const added = match(await read(copyParent), file.name);
       if (
         !added ||
         added.directory ||
@@ -182,15 +216,19 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       )
         throw Error('Cannot identify copy. Check destination.');
       id = added.id;
+      if (!stage && name === file.name) return { id, name, parentId: cid };
     } else if (cid !== from.cid) {
-      await move(id, cid);
+      await write({ action: 'move', id, cid, name: file.name });
+      if (name !== file.name && !(await read(cid)).some((e) => e.id === id))
+        throw Error('Cannot verify move before rename');
     }
-    if (name !== file.name) await rename(id, name);
+    if (name !== file.name)
+      await write({ action: 'rename', id, cid: stage?.id ?? cid, name });
     if (stage) {
-      await move(id, cid);
+      await write({ action: 'move', id, cid, name });
       if (!(await list(stage.id)).length) await trash(stage.id);
     }
-    if (match(await list(cid), name)?.id !== id)
+    if (match(await read(cid), name)?.id !== id)
       throw Error('Cannot verify result. Check destination.');
     return { id, name, parentId: cid };
   }
@@ -209,16 +247,16 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         offset: 0,
         limit: 1,
       });
-      paths.set(
-        parentId,
-        path.at(-1)?.cid === parentId
-          ? '/' +
-              path
-                .filter((p) => p.cid !== '0')
-                .map((p) => p.name)
-                .join('/')
-          : '-',
-      );
+      if (path.at(-1)?.cid !== parentId) {
+        paths.set(parentId, '-');
+        continue;
+      }
+      let prefix = '';
+      for (const folder of path) {
+        if (folder.cid === '0') continue;
+        prefix += '/' + folder.name;
+        paths.set(folder.cid, prefix);
+      }
     }
     table(entries, paths);
   }
@@ -267,7 +305,12 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         options = path;
         path = '.';
       }
-      return present(await list((await walk(path)).at(-1)!.id), options, table);
+      const get = snapshot();
+      return present(
+        await get((await walk(path, undefined, get)).at(-1)!.id),
+        options,
+        table,
+      );
     },
     async cd<R extends boolean = false>(path: string, options?: Options<R>) {
       cwd = await walk(path);
@@ -299,8 +342,10 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       );
     },
     async rm<R extends boolean = false>(path: string, options?: Options<R>) {
-      const { entry } = await source(path);
-      await trash(entry.id);
+      const { entry, cid } = await source(path);
+      const batched = await write({ action: 'trash', id: entry.id });
+      if (batched && (await read(cid)).some((e) => e.id === entry.id))
+        throw Error('Cannot verify trash: ' + path);
       return present(
         { id: entry.id, name: entry.name, trashed: true },
         options,
@@ -313,7 +358,7 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
     ) {
       if (typeof keyword !== 'string' || !keyword.trim())
         throw Error('Expected a search keyword');
-      return present(await list(cwd.at(-1)!.id, keyword), options, searchTable);
+      return present(await read(cwd.at(-1)!.id, keyword), options, searchTable);
     },
   };
 }

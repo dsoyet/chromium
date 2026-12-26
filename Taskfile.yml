@@ -22,9 +22,9 @@ tasks:
       - bun tests/live.ts
 
   live:flatten:
-    desc: Test flatten only in a new disposable 115 cloud directory
+    desc: Measure Console batches, partial success and flatten in a disposable 115 directory
     cmds:
-      - bun test tests/flatten.test.ts
+      - bun test tests/console.test.ts tests/batch.test.ts tests/flatten.test.ts
       - bun run build
       - bun tests/live.ts --flatten-only
 
