@@ -10,7 +10,7 @@ function item(f: FileItem) {
     sha: f.sha,
     size: f.size,
     modifiedAt: f.modifiedAt,
-    parentId: f.fid ? f.cid : undefined,
+    parentId: f.fid ? (f.cid ?? f.pid) : f.pid,
   };
 }
 type Item = ReturnType<typeof item>;
@@ -28,9 +28,41 @@ function parts(path: string) {
   return path.split('/').filter(Boolean);
 }
 
+type Options<R extends boolean> = { raw?: R };
+
+function present<T, R extends boolean, D>(
+  data: T,
+  options: Options<R> | undefined,
+  display: (value: T) => D,
+) {
+  return (options?.raw ? data : display(data)) as R extends true ? T : D;
+}
+
+function sizeLabel(bytes: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let i = 0;
+  while (bytes >= 1024 && i < units.length - 1) {
+    bytes /= 1024;
+    i++;
+  }
+  return Number(bytes.toFixed(2)) + ' ' + units[i];
+}
+
+function table(entries: Item[], paths?: Map<string, string>) {
+  console.table(
+    entries.map((e) => ({
+      Name: e.name,
+      Type: e.directory ? 'dir' : 'file',
+      Size: e.directory || e.size === undefined ? '-' : sizeLabel(e.size),
+      Modified: e.modifiedAt ? new Date(e.modifiedAt).toLocaleString() : '-',
+      ...(paths ? { Path: paths.get(e.parentId ?? '') ?? '-' } : {}),
+    })),
+  );
+}
+
 export function createConsole(request: <T>(command: Command) => Promise<T>) {
   let cwd = [root];
-  const pwd = async () => ({
+  const pwd = () => ({
     id: cwd.at(-1)!.id,
     path:
       '/' +
@@ -156,31 +188,94 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
       throw Error('Cannot verify result. Check destination.');
     return { id, name, parentId: cid };
   }
+  async function searchTable(entries: Item[]) {
+    const current = pwd();
+    const paths = new Map([
+      ['0', '/'],
+      [current.id, current.path],
+    ]);
+    for (const { parentId } of entries) {
+      if (!parentId || paths.has(parentId)) continue;
+      // The listing API supplies breadcrumbs even with a single entry.
+      const { path } = await request<PageData>({
+        type: 'explorer:list',
+        cid: parentId,
+        offset: 0,
+        limit: 1,
+      });
+      paths.set(
+        parentId,
+        path.at(-1)?.cid === parentId
+          ? '/' +
+              path
+                .filter((p) => p.cid !== '0')
+                .map((p) => p.name)
+                .join('/')
+          : '-',
+      );
+    }
+    table(entries, paths);
+  }
+
   return {
-    pwd,
-    async ls(path = '.') {
-      return list((await walk(path)).at(-1)!.id);
+    async pwd<R extends boolean = false>(options?: Options<R>) {
+      return present(pwd(), options, (d) => d.path);
     },
-    async cd(path: string) {
+    async ls<R extends boolean = false>(
+      path: string | Options<R> = '.',
+      options?: Options<R>,
+    ) {
+      if (typeof path === 'object' && path !== null) {
+        options = path;
+        path = '.';
+      }
+      return present(await list((await walk(path)).at(-1)!.id), options, table);
+    },
+    async cd<R extends boolean = false>(path: string, options?: Options<R>) {
       cwd = await walk(path);
-      return pwd();
+      return present(pwd(), options, (d) => d.path);
     },
-    async mkdir(path: string) {
+    async mkdir<R extends boolean = false>(path: string, options?: Options<R>) {
       const { cid, name, entry } = await lookup(path);
       if (entry) throw Error('Destination exists: ' + name);
-      return create(cid, name);
+      return present(await create(cid, name), options, () =>
+        console.log('Created ' + path),
+      );
     },
-    mv: (src: string, dest: string) => transfer(src, dest, false),
-    cp: (src: string, dest: string) => transfer(src, dest, true),
-    async rm(path: string) {
+    async mv<R extends boolean = false>(
+      src: string,
+      dest: string,
+      options?: Options<R>,
+    ) {
+      return present(await transfer(src, dest, false), options, () =>
+        console.log('Moved ' + src + ' -> ' + dest),
+      );
+    },
+    async cp<R extends boolean = false>(
+      src: string,
+      dest: string,
+      options?: Options<R>,
+    ) {
+      return present(await transfer(src, dest, true), options, () =>
+        console.log('Copied ' + src + ' -> ' + dest),
+      );
+    },
+    async rm<R extends boolean = false>(path: string, options?: Options<R>) {
       const { entry } = await source(path);
       await request({ type: 'drive', action: 'trash', id: entry.id });
-      return { id: entry.id, name: entry.name, trashed: true };
+      return present(
+        { id: entry.id, name: entry.name, trashed: true },
+        options,
+        () => console.log('Trashed ' + path),
+      );
     },
-    async find(keyword: string) {
+    async find<R extends boolean = false>(
+      keyword: string,
+      options?: Options<R>,
+    ) {
       if (typeof keyword !== 'string' || !keyword.trim())
         throw Error('Expected a search keyword');
-      return list(cwd.at(-1)!.id, keyword);
+      return present(await list(cwd.at(-1)!.id, keyword), options, searchTable);
     },
   };
 }

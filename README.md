@@ -65,26 +65,38 @@ bun run zip
 每个页面从 `/` 开始，工作目录与界面独立，刷新页面后重置。使用 JavaScript 字符串表示路径，支持绝对路径、相对路径、`.`、`..`，不展开通配符。以下示例可按实际目录名修改。
 
 ```js
-await pwd()                       // { id: '0', path: '/' }
-console.table(await ls())
-await cd('/视频')
-const clips = (await ls('./素材')).filter(f => !f.directory && f.name.endsWith('.mp4'))
-clips.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
-await find('旅行')                // 搜索当前目录及其子目录
-await cd('..')
+await pwd()          // "/"
+await ls()           // 表格列出当前目录
+await cd('/视频')    // "/视频"
+await ls('./素材')
+await find('旅行')   // 搜索当前目录和子目录，Path 列显示所在目录
+await cd('..')       // "/"
+```
+
+`ls` 和 `find` 默认调用 `console.table()`，显示名称、类型、大小和本地修改时间。文件大小按 1024 进位显示，例如 `1.5 MiB`。目录大小和缺失信息显示为 `-`。写操作成功后打印一行结果。
+
+所有函数都支持在末尾加 `{ raw: true }`，静默返回结构化数据。文件大小保留字节数，修改时间为 ISO 字符串，ID 为字符串。搜索的原始结果提供 `parentId`，跳过表格所需的目录路径查询。
+
+```js
+await pwd({ raw: true })                      // { id: '0', path: '/' }
+const entries = await ls({ raw: true })
+const clips = (await ls('/视频/素材', { raw: true }))
+  .filter(f => !f.directory && f.name.endsWith('.mp4'))
+  .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+const matches = await find('旅行', { raw: true })
 ```
 
 写入会立即生效。以下示例假定当前目录有 `旅行.mp4` 且尚无 `演示` 目录。
 
 ```js
 await mkdir('演示')
-await cp('旅行.mp4', '演示/')
+const copy = await cp('旅行.mp4', '演示/', { raw: true }) // copy.id 为副本 ID
 await mv('演示/旅行.mp4', '演示/副本.mp4')
 await rm('演示/副本.mp4')
 await rm('演示')
 ```
 
-- `ls` 和 `find` 返回对象数组，ID 为字符串。遇到同名歧义会报错。搜索依赖 115 索引，刚写入的内容可能延迟出现。批量写入请用 `for…of` 逐次 `await`。
+- 遇到同名歧义会报错。搜索依赖 115 索引，刚写入的内容可能延迟出现。批量写入请用 `for…of` 逐次 `await`。
 - `mv` 和 `cp` 的目标可以是已有目录或新路径，已有文件不覆盖。`cp` 仅复制文件。若目标目录已有源文件名，复制到新名称时会借用随机命名的 `Gallery-copy-<UUID>` 子目录，用完后回收空目录。
 - `rm` 将文件或目录及其内容移入回收站。不能移动或回收当前目录及其祖先。多步操作可能部分完成，报错时请先用 `ls` 检查源目录和目标目录，再决定是否重试。界面可用“刷新”查看变更。
 

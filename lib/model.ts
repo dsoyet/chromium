@@ -3,6 +3,7 @@ export interface FileItem {
   localSubtitles?: FileSystemFileHandle[];
   fid?: string;
   cid?: string;
+  pid?: string;
   n: string;
   pc?: string;
   sha?: string;
@@ -130,6 +131,7 @@ export function parsePage(value: unknown): PageData {
         n: name,
         fid,
         cid,
+        pid: id(f.pid ?? f.parent_id),
         iv: Number(f.iv) || 0,
         ec: Number(f.ec) || 0,
         pc:

@@ -280,12 +280,14 @@ try {
   assert.equal(await stubLibrary(worker), 'Gallery');
   assert.equal(manifest.options_ui, undefined);
   await page.goto(new URL('/local.html', worker.url()).href);
-  assert.deepEqual(await page.evaluate(() => window.pwd()), {
-    id: '0',
-    path: '/',
-  });
+  assert.equal(await page.evaluate(() => window.pwd()), '/');
+  const output = page.waitForEvent('console', (msg) => msg.type() === 'table');
+  await page.evaluate(() => window.ls('/样本目录'));
+  assert.equal((await (await output).args()[0].jsonValue()).length, 5);
   assert.equal(
-    await page.evaluate(async () => (await window.ls('/样本目录')).length),
+    await page.evaluate(
+      async () => (await window.ls('/样本目录', { raw: true })).length,
+    ),
     5,
   );
   assert.equal(
@@ -639,8 +641,9 @@ try {
   assert.equal(page.url(), fileListUrl);
   // The player registers its key handler on iframe load.
   await page.frame({ url: playerPath }).waitForLoadState('load');
-  await frame.getByRole('button').click();
-  await page.keyboard.press('Escape');
+  const frameButton = frame.getByRole('button');
+  await frameButton.waitFor();
+  await frameButton.press('Escape');
   await player.waitFor({ state: 'detached' });
   await blocked.press('Enter');
   await legacy

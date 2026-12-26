@@ -67,7 +67,8 @@
 - 应用统一使用 TypeScript、Bun、WXT。移除 PRG Gateway、WAMP、Rust、SDK、CLI、设置入口和专用依赖、权限及构建配置，不保留协议兼容层，不新增服务端、独立 CLI 或常驻进程。
 - 仅在 Gallery 独立扩展页的 DevTools Console 暴露异步函数。普通网页、嵌入式 Explorer 不提供接口。复用 115 API、浏览器登录会话及扩展消息，后台校验调用来源。
 - 每页从网盘根目录开始，工作目录与界面独立。pwd() 返回当前目录，ls(path?) 列出全部条目，cd(path) 切换目录，find(keyword) 在当前目录范围搜索。支持绝对路径、相对路径、. 和 ..，按 ID 操作，歧义须明确报错，不解析 Shell 语法。
-- mkdir(path) 创建目录，mv(src, dest) 移动或重命名，cp(src, dest) 复制文件，rm(path) 仅移入回收站。目标为已有目录时保留原名，不覆盖已有条目。返回可供 JavaScript 处理的结构化数据。
+- mkdir(path) 创建目录，mv(src, dest) 移动或重命名，cp(src, dest) 复制文件，rm(path) 仅移入回收站。目标为已有目录时保留原名，不覆盖已有条目。
+- 默认输出便于交互阅读。pwd() 和 cd() 返回绝对路径字符串。ls()、find() 通过 console.table() 展示名称、类型、易读大小和修改时间，搜索结果另列所在目录路径。写操作成功后输出一行结果。所有函数支持末尾传入 `{ raw: true }`，静默返回原始结构化数据供 JavaScript 批量处理。保持文件操作语义不变，不新增依赖。
 - 保留其余 Explorer、播放器、本地只读访问和 115 业务功能。
 
 ## 工程组织

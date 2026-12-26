@@ -64,61 +64,71 @@ try {
   const context = browser.contexts()[0]!;
   const page = await context.newPage();
   await page.goto(galleryPage);
-  assert.deepEqual(await page.evaluate(() => window.pwd()), {
+  assert.deepEqual(await page.evaluate(() => window.pwd({ raw: true })), {
     path: '/',
     id: '0',
   });
   const dir = 'gallery-e2e-' + crypto.randomUUID();
   console.log('Creating test directory', dir);
-  const created = await page.evaluate((name) => window.mkdir(name), dir);
+  const created = await page.evaluate(
+    (name) => window.mkdir(name, { raw: true }),
+    dir,
+  );
   assert.match(created.id, /^[1-9]\d*$/);
   try {
     assert.equal(
-      (await page.evaluate((name) => window.cd('/' + name), dir)).id,
+      (await page.evaluate((name) => window.cd('/' + name, { raw: true }), dir))
+        .id,
       created.id,
     );
     assert.equal(
-      await page.evaluate(async () => (await window.ls()).length),
+      await page.evaluate(async () => (await window.ls({ raw: true })).length),
       0,
     );
     const filename = await seed(page, created.id);
     await page.evaluate(() => window.mkdir('sub'));
     const original = await page.evaluate(
-      async (name) => (await window.ls()).find((e) => e.name === name),
+      async (name) =>
+        (await window.ls({ raw: true })).find((e) => e.name === name),
       filename,
     );
     assert.ok(original);
     const sibling = await page.evaluate(
-      (name) => window.cp(name, 'sibling.txt'),
+      (name) => window.cp(name, 'sibling.txt', { raw: true }),
       filename,
     );
     assert.notEqual(sibling.id, original.id);
     assert.ok(
       await page.evaluate(
         async (id) =>
-          (await window.ls()).some(
+          (await window.ls({ raw: true })).some(
             (e) => e.id === id && e.name === 'sibling.txt',
           ),
         sibling.id,
       ),
     );
     const copied = await page.evaluate(
-      (name) => window.cp(name, 'sub'),
+      (name) => window.cp(name, 'sub', { raw: true }),
       filename,
     );
     assert.notEqual(copied.id, original.id);
     const renamed = await page.evaluate(
-      (name) => window.mv('sub/' + name, 'sub/new.txt'),
+      (name) => window.mv('sub/' + name, 'sub/new.txt', { raw: true }),
       filename,
     );
     assert.equal(renamed.id, copied.id);
-    const moved = await page.evaluate(() => window.mv('sub/new.txt', '.'));
+    const moved = await page.evaluate(() =>
+      window.mv('sub/new.txt', '.', { raw: true }),
+    );
     assert.equal(moved.id, copied.id);
     // Search indexing can lag behind directory listings.
     for (let attempt = 0; ; attempt++) {
       if (
         await page.evaluate(
-          async (id) => (await window.find('new.txt')).some((e) => e.id === id),
+          async (id) =>
+            (await window.find('new.txt', { raw: true })).some(
+              (e) => e.id === id,
+            ),
           copied.id,
         )
       )
@@ -126,13 +136,29 @@ try {
       assert.ok(attempt < 6, 'Search did not return the moved file');
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
+    const [output] = await Promise.all([
+      page.waitForEvent('console', {
+        predicate: (msg) => msg.type() === 'table',
+        timeout: 12000,
+      }),
+      page.evaluate(() => window.find('new.txt')),
+    ]);
+    const rows = (await output.args()[0]!.jsonValue()) as {
+      Name: string;
+      Path: string;
+    }[];
+    assert.ok(
+      rows.some((row) => row.Name === 'new.txt' && row.Path === '/' + dir),
+    );
     assert.equal(
-      (await page.evaluate(() => window.rm('./new.txt'))).id,
+      (await page.evaluate(() => window.rm('./new.txt', { raw: true }))).id,
       copied.id,
     );
     assert.equal(
       await page.evaluate(async () =>
-        (await window.ls('sub/..')).some((e) => e.name === 'new.txt'),
+        (await window.ls('sub/..', { raw: true })).some(
+          (e) => e.name === 'new.txt',
+        ),
       ),
       false,
     );
@@ -140,18 +166,20 @@ try {
     await page.evaluate(() => window.cd('/'));
     assert.equal(
       await page.evaluate(
-        async (name) => (await window.ls()).find((e) => e.name === name)?.id,
+        async (name) =>
+          (await window.ls({ raw: true })).find((e) => e.name === name)?.id,
         dir,
       ),
       created.id,
     );
     assert.equal(
-      (await page.evaluate((name) => window.rm(name), dir)).id,
+      (await page.evaluate((name) => window.rm(name, { raw: true }), dir)).id,
       created.id,
     );
     assert.ok(
       await page.evaluate(
-        async (id) => (await window.ls()).every((e) => e.id !== id),
+        async (id) =>
+          (await window.ls({ raw: true })).every((e) => e.id !== id),
         created.id,
       ),
     );
