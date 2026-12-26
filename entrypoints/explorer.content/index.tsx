@@ -4,13 +4,18 @@ import { createSignal, Show } from 'solid-js';
 import { browser } from 'wxt/browser';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import OfficialPlayer from '../../components/OfficialPlayer';
-import { fileRoute, nativeFolder, playbackUrl } from '../../lib/model';
+import {
+  fileRoute,
+  nativeFolder,
+  officialHash,
+  playbackUrl,
+} from '../../lib/model';
 import { readLegacyCover } from '../../lib/legacy-cover-cache';
 import 'virtual:uno.css';
 import './style.css';
 
 const instance = globalThis as typeof globalThis & {
-  cloud115Unmount?: () => void;
+  galleryUnmount?: () => void;
 };
 export default defineContentScript({
   matches: ['https://115.com/storage/*'],
@@ -19,7 +24,7 @@ export default defineContentScript({
   runAt: 'document_idle',
   cssInjectionMode: 'ui',
   async main(ctx) {
-    instance.cloud115Unmount?.();
+    instance.galleryUnmount?.();
     let mounted = false;
     let href = '';
     let frame: HTMLIFrameElement | undefined;
@@ -28,7 +33,7 @@ export default defineContentScript({
     const [official, setOfficial] = createSignal(false);
     const [player, setPlayer] = createSignal<string>();
     const ui = await createShadowRootUi(ctx, {
-      name: 'cloud115-explorer',
+      name: 'gallery-explorer',
       position: 'inline',
       anchor: 'html',
       onMount(container) {
@@ -58,7 +63,7 @@ export default defineContentScript({
                   id = crypto.randomUUID();
                   el.src = browser.runtime.getURL('/local.html') + '#' + id;
                 }}
-                title="Cloud115 Explorer"
+                title="Gallery Explorer"
                 allow="autoplay; fullscreen; picture-in-picture"
                 style="display:block;position:fixed;inset:0;border:0;width:100%;height:100%;z-index:2147483500"
               />
@@ -108,7 +113,7 @@ export default defineContentScript({
           typeof data.official === 'string' &&
           /^\d+$/.test(data.official)
         )
-          location.assign(nativeFolder(data.official) + '#cloud115-official');
+          location.assign(nativeFolder(data.official) + officialHash);
       };
       frame.contentWindow?.postMessage(
         { challenge: msg.challenge, url: location.href },
@@ -133,7 +138,7 @@ export default defineContentScript({
       if (!active) return;
       if (!mounted || href !== location.href) {
         href = location.href;
-        const hidden = location.hash === '#cloud115-official';
+        const hidden = location.hash === officialHash;
         if (hidden) reset();
         setOfficial(hidden);
         if (!mounted) {
@@ -155,9 +160,9 @@ export default defineContentScript({
       browser.runtime.onMessage.removeListener(attach);
       reset();
       if (mounted) ui.remove();
-      if (instance.cloud115Unmount === dispose) delete instance.cloud115Unmount;
+      if (instance.galleryUnmount === dispose) delete instance.galleryUnmount;
     }
-    instance.cloud115Unmount = dispose;
+    instance.galleryUnmount = dispose;
     ctx.onInvalidated(dispose);
     sync();
   },

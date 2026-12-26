@@ -27,6 +27,7 @@ export async function seedLegacy(worker) {
 export async function unified(page, worker, clip) {
   page.on('pageerror', (err) => console.error(err.message));
   await page.goto(new URL('local.html', worker.url()).href);
+  assert.equal(await page.title(), 'Gallery · Explorer');
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.bringToFront();
   const card = (name) => page.locator('.explorer-card[title="' + name + '"]');
@@ -216,6 +217,7 @@ export async function embeddedMounts(page, host, grid) {
     const popup = await opened;
     const action = popup.getByRole('button', { name: label });
     await action.waitFor();
+    assert.equal(await popup.title(), 'Gallery · 只读访问');
     await popup.evaluate(() => {
       window.showDirectoryPicker = async ({ mode }) =>
         mode === 'read' &&

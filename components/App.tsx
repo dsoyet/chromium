@@ -15,6 +15,7 @@ import { createCoverSources } from '../lib/cover-sources';
 import {
   nativeFolder,
   normalizeColumns,
+  officialHash,
   playbackUrl,
   routeCid,
   visibleFiles,
@@ -51,7 +52,7 @@ export default function App(props: {
   local?: LocalBrowser;
 }) {
   const [shown, setShown] = createSignal(
-    new URL(props.url()).hash !== '#cloud115-official',
+    new URL(props.url()).hash !== officialHash,
   );
   const [cid, setCid] = createSignal(
     routeCid(props.url()) ?? (props.local ? ROOT : '0'),
@@ -166,15 +167,11 @@ export default function App(props: {
       return;
     }
     if (props.local) {
-      window.open(
-        nativeFolder(cid()) + '#cloud115-official',
-        '_blank',
-        'noopener',
-      );
+      window.open(nativeFolder(cid()) + officialHash, '_blank', 'noopener');
       return;
     }
     if (cid() !== nativeCid)
-      location.assign(nativeFolder(cid()) + '#cloud115-official');
+      location.assign(nativeFolder(cid()) + officialHash);
     else setShown(false);
   }
   function play(file: FileItem) {
@@ -222,7 +219,7 @@ export default function App(props: {
     >
       <section
         id="explorer-root"
-        aria-label="Cloud115 Explorer"
+        aria-label="Gallery Explorer"
         class="explorer-theme flex flex-col"
         data-theme={dark() ? 'dark' : 'light'}
       >

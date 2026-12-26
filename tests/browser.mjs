@@ -24,7 +24,7 @@ assert.deepEqual(manifest.host_permissions, [
 assert.equal(manifest.content_scripts[0].world, 'ISOLATED');
 assert.equal(manifest.content_scripts[0].all_frames, true);
 
-const profile = await mkdtemp(join(tmpdir(), 'Cloud115-solid-smoke-'));
+const profile = await mkdtemp(join(tmpdir(), 'gallery-solid-smoke-'));
 const child = spawn(
   executable,
   [
@@ -275,7 +275,21 @@ try {
     context.serviceWorkers()[0] ??
     (await context.waitForEvent('serviceworker'));
   await seedLegacy(worker);
-  assert.equal(await stubLibrary(worker), 'Cloud115');
+  assert.equal(await stubLibrary(worker), 'Gallery');
+  await page.goto(new URL(manifest.options_ui.page, worker.url()).href);
+  assert.equal(await page.title(), 'Gallery · PRG 设置');
+  await page.locator('#settings button:enabled').waitFor();
+  assert.equal(await page.locator('#enabled').isChecked(), false);
+  const providerId = await page.locator('#providerId').inputValue();
+  assert.match(providerId, /^cloud115\.[a-f0-9]{32}$/);
+  assert.ok(
+    await page.evaluate(async () =>
+      (await indexedDB.databases()).some((db) => db.name === 'cloud115-prg'),
+    ),
+  );
+  await page.reload();
+  await page.locator('#settings button:enabled').waitFor();
+  assert.equal(await page.locator('#providerId').inputValue(), providerId);
   assert.equal(
     await worker.evaluate(() =>
       globalThis.chrome.permissions.contains({
@@ -286,8 +300,8 @@ try {
     'the extension can download subtitles from the 115 file CDN',
   );
   await page.goto('https://115.com/storage/allfiles?outer=1');
-  const shell = page.locator('cloud115-explorer');
-  const host = shell.frameLocator('iframe[title="Cloud115 Explorer"]');
+  const shell = page.locator('gallery-explorer');
+  const host = shell.frameLocator('iframe[title="Gallery Explorer"]');
   const grid = host.locator('[data-explorer-grid]');
   await page.bringToFront();
   await grid.waitFor();
@@ -337,7 +351,7 @@ try {
       .evaluate((el) => getComputedStyle(el).backgroundColor),
     'rgb(28, 35, 46)',
   );
-  const embeddedFrame = shell.locator('iframe[title="Cloud115 Explorer"]');
+  const embeddedFrame = shell.locator('iframe[title="Gallery Explorer"]');
   async function resize(width) {
     await embeddedFrame.evaluate((el, width) => {
       el.style.width = width;
@@ -365,7 +379,7 @@ try {
   await resize('100%');
   await page
     .frameLocator('iframe[src="/storage/allfiles?cid=2"]')
-    .frameLocator('iframe[title="Cloud115 Explorer"]')
+    .frameLocator('iframe[title="Gallery Explorer"]')
     .locator('[data-explorer-grid]')
     .waitFor();
   await page
@@ -375,7 +389,7 @@ try {
   assert.equal(
     await page
       .frameLocator('iframe[src="https://example.test/unmatched"]')
-      .locator('cloud115-explorer')
+      .locator('gallery-explorer')
       .count(),
     0,
   );
@@ -620,10 +634,13 @@ try {
     await frame.locator('body').evaluate(() => location.href),
     playerPath,
   );
-  assert.equal(await frame.locator('cloud115-explorer').count(), 0);
+  assert.equal(await frame.locator('gallery-explorer').count(), 0);
   assert.equal(context.pages().length, windowCount);
   assert.equal(page.url(), fileListUrl);
-  await frame.locator('body').press('Escape');
+  // The player registers its key handler on iframe load.
+  await page.frame({ url: playerPath }).waitForLoadState('load');
+  await frame.getByRole('button').click();
+  await page.keyboard.press('Escape');
   await player.waitFor({ state: 'detached' });
   await blocked.press('Enter');
   await legacy
@@ -635,7 +652,7 @@ try {
   assert.equal(page.url(), fileListUrl);
 
   await host.getByRole('button', { name: '115 官方界面' }).press('Enter');
-  await page.waitForURL(/cid=2/);
+  await page.waitForURL(/cid=2#gallery-official$/);
   await shell.getByRole('button', { name: '打开 Explorer' }).waitFor();
   await page.bringToFront();
   assert.equal(

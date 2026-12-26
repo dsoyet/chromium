@@ -1,0 +1,10 @@
+version: '3'
+
+tasks:
+  verify:
+    desc: Check types, run unit tests, build Gallery and test it in 115 Browser
+    cmds:
+      - bun run typecheck
+      - bun run test
+      - bun run build
+      - bun run test:browser

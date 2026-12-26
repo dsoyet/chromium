@@ -311,7 +311,7 @@ export default function VideoPlayer(props: {
       player.on(Hls.Events.ERROR, (_, detail) => {
         if (!detail.fatal || hls !== player) return;
         if (import.meta.env.DEV)
-          console.debug('[Cloud115] HLS', detail.type, detail.details);
+          console.debug('[Gallery] HLS', detail.type, detail.details);
         void recover();
       });
       player.loadSource(url);

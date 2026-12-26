@@ -1,5 +1,5 @@
 import { defineConfig } from 'wxt';
-import { cloud115Runner } from './scripts/runner';
+import { galleryRunner } from './scripts/runner';
 
 export default defineConfig({
   modules: ['@wxt-dev/module-solid', '@wxt-dev/unocss'],
@@ -25,11 +25,11 @@ export default defineConfig({
   hooks: {
     'vite:devServer:extendConfig'(config) {
       // Keep lazy Babylon shader chunks separate from other Vite runs.
-      config.cacheDir = 'node_modules/.vite-cloud115-dev';
+      config.cacheDir = 'node_modules/.vite-gallery-dev';
     },
     'config:resolved'(wxt) {
       if (wxt.config.command === 'serve') {
-        wxt.runner = cloud115Runner(wxt.config.outDir);
+        wxt.runner = galleryRunner(wxt.config.outDir);
       }
     },
   },

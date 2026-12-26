@@ -58,6 +58,8 @@ export function routeCid(url: string): string | undefined {
   return value === null ? undefined : id(value);
 }
 
+export const officialHash = '#gallery-official';
+
 export function nativeFolder(cid: string) {
   return WEB + '/storage/allfiles?cid=' + (id(cid) ?? '0');
 }

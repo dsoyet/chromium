@@ -8,7 +8,7 @@ import type { ExtensionRunner } from 'wxt';
 const browserNames = ['115chrome.exe', '115Browser.exe', '115.exe'];
 
 export function findBrowser() {
-  const explicit = process.env.CLOUD115_BROWSER;
+  const explicit = process.env.GALLERY_BROWSER;
   const candidates: string[] = [];
   if (explicit) candidates.push(resolve(explicit));
   else {
@@ -30,10 +30,11 @@ export function findBrowser() {
   }
   const browser = candidates.find(
     (path) =>
-      /\.exe$/i.test(path) && statSync(path, { throwIfNoEntry: false })?.isFile(),
+      /\.exe$/i.test(path) &&
+      statSync(path, { throwIfNoEntry: false })?.isFile(),
   );
   if (!browser)
-    throw new Error('Set CLOUD115_BROWSER to the 115 browser executable.');
+    throw new Error('Set GALLERY_BROWSER to the 115 browser executable.');
   return browser;
 }
 
@@ -55,18 +56,17 @@ function checkBrowserClosed(executable: string) {
 }
 
 function browserProfile() {
-  const override =
-    process.env.CLOUD115_USER_DATA_DIR || process.env.CLOUD115_DEV_PROFILE;
+  const override = process.env.GALLERY_USER_DATA_DIR;
   const userData = override
     ? resolve(override)
     : resolve(process.env.LOCALAPPDATA!, '115Chrome', 'User Data');
   const state = resolve(userData, 'Local State');
   if (!statSync(state, { throwIfNoEntry: false })?.isFile())
     throw new Error(
-      'Set CLOUD115_USER_DATA_DIR to an existing 115 User Data directory.',
+      'Set GALLERY_USER_DATA_DIR to an existing 115 User Data directory.',
     );
   const profile: unknown =
-    process.env.CLOUD115_PROFILE_DIRECTORY ||
+    process.env.GALLERY_PROFILE_DIRECTORY ||
     JSON.parse(readFileSync(state, 'utf8')).profile?.last_used ||
     'Default';
   if (
@@ -79,16 +79,16 @@ function browserProfile() {
     })?.isFile()
   )
     throw new Error(
-      'Set CLOUD115_PROFILE_DIRECTORY to an existing profile folder name.',
+      'Set GALLERY_PROFILE_DIRECTORY to an existing profile folder name.',
     );
   return { userData, profile };
 }
 
-export function cloud115Runner(extension: string): ExtensionRunner {
+export function galleryRunner(extension: string): ExtensionRunner {
   const executable = findBrowser();
-  const port = Number(process.env.CLOUD115_CDP_PORT || 9335);
+  const port = Number(process.env.GALLERY_CDP_PORT || 9335);
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
-    throw new Error('Invalid Cloud115 CDP port.');
+    throw new Error('Invalid Gallery CDP port.');
   const endpoint = 'http://127.0.0.1:' + port;
   let child: ChildProcess | undefined;
   let address: string | undefined;
@@ -107,7 +107,7 @@ export function cloud115Runner(extension: string): ExtensionRunner {
       checkBrowserClosed(executable);
       const { userData, profile } = browserProfile();
       if (await debuggerUrl().catch(() => undefined))
-        throw new Error('Cloud115 CDP port is already in use.');
+        throw new Error('Gallery CDP port is already in use.');
       address = undefined;
       const url = 'https://115.com/storage/allfiles';
       child = spawn(

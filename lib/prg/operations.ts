@@ -655,7 +655,7 @@ export async function driveOperation(
           const nonce = crypto.randomUUID();
           const staged = await uploadText(
             directory,
-            'Cloud115-staged-' + nonce + '.txt',
+            'Gallery-staged-' + nonce + '.txt',
             bytes,
           );
           const current = await info(original.file_id);
@@ -666,7 +666,7 @@ export async function driveOperation(
             current.size !== original.size
           )
             throw conflict();
-          const backupName = 'Cloud115-backup-' + nonce + '.txt';
+          const backupName = 'Gallery-backup-' + nonce + '.txt';
           await renameFile(original.file_id, backupName);
           try {
             const backup = await info(original.file_id);
