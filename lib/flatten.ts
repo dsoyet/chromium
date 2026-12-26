@@ -2,7 +2,7 @@ import { AccessLimit, batchSize, type FileType } from './drive';
 import type { Item } from './console';
 
 export interface FlattenOptions<R extends boolean = boolean> {
-  type?: FileType;
+  types?: readonly FileType[];
   discardOthers?: boolean;
   overwrite?: boolean;
   dryRun?: boolean;
@@ -97,9 +97,9 @@ export async function flattenDirectory(
       } else if (parent !== target) files.push(step);
     }
   }
-  const kind = options.discardOthers === true ? options.type : undefined;
-  const matching = new Set<string>();
-  if (kind) {
+  const types = options.discardOthers === true ? options.types : undefined;
+  const matching = new Map<string, Item>();
+  if (types) {
     const direct = new Map(entries.map((e) => [e.id, e]));
     for (const item of entries) {
       if (seen.has(item.id) || item.parentId !== target)
@@ -108,19 +108,26 @@ export async function flattenDirectory(
       if (item.directory)
         folders.push({ item, parent: target, path: prefix + '/' + item.name });
     }
-    for (const item of await ops.byType(target, kind)) {
-      const parent = item.parentId;
-      if (item.directory || !parent || matching.has(item.id))
-        throw Error('Invalid typed file');
-      matching.add(item.id);
-      if (parent === target) {
-        const original = direct.get(item.id);
-        if (!original || original.directory || original.name !== item.name)
-          throw Error('Destination changed');
-        continue;
+    for (const kind of types) {
+      for (const item of await ops.byType(target, kind)) {
+        const parent = item.parentId;
+        if (item.directory || !parent) throw Error('Invalid typed file');
+        const previous = matching.get(item.id);
+        if (previous) {
+          if (previous.name !== item.name || previous.parentId !== parent)
+            throw Error('Source changed');
+          continue;
+        }
+        matching.set(item.id, item);
+        if (parent === target) {
+          const original = direct.get(item.id);
+          if (!original || original.directory || original.name !== item.name)
+            throw Error('Destination changed');
+          continue;
+        }
+        if (seen.has(item.id)) throw Error('Source changed');
+        files.push({ item, parent, path: '[cid=' + parent + ']/' + item.name });
       }
-      if (seen.has(item.id)) throw Error('Source changed');
-      files.push({ item, parent, path: '[cid=' + parent + ']/' + item.name });
     }
     files.sort(
       (a, b) =>
@@ -135,7 +142,7 @@ export async function flattenDirectory(
     const dot = name.lastIndexOf('.');
     const backup = marker + (dot > 0 ? name.slice(dot) : '');
     if (
-      !kind &&
+      !types &&
       !(await ops.list(parent)).some(
         (e) => e.id === id && e.name === name && !e.directory,
       )
@@ -214,11 +221,11 @@ export async function flattenDirectory(
       const part = steps.slice(i, i + batchSize);
       const ready: Step[] = [];
       const sources = listings();
-      const before = remove || kind ? [] : await ops.list(target);
+      const before = remove || types ? [] : await ops.list(target);
       for (const step of part) {
         const { item, parent } = step;
         try {
-          if (kind) {
+          if (types) {
             ready.push(step);
             continue;
           }
@@ -256,7 +263,7 @@ export async function flattenDirectory(
       for (const step of ready) {
         const cid = remove ? step.parent : target;
         try {
-          if (kind && failure !== undefined) throw Error(failure);
+          if (types && failure !== undefined) throw Error(failure);
           const current = await after(cid);
           const ok = remove
             ? !current.some((e) => e.id === step.item.id)
@@ -284,11 +291,13 @@ export async function flattenDirectory(
       if (errors.has(step)) throw Error(errors.get(step));
       const conflict = conflicts.has(item.name);
       const old = conflict ? ops.match(entries, item.name) : undefined;
-      if (kind && conflict && errors.size)
+      if (types && conflict && errors.size)
         throw Error('Previous operation failed');
       if (
         old &&
-        (old.directory || !options.overwrite || (kind && !matching.has(old.id)))
+        (old.directory ||
+          !options.overwrite ||
+          (types && !matching.has(old.id)))
       ) {
         retained.add(parent);
         result.skipped++;
@@ -314,7 +323,7 @@ export async function flattenDirectory(
     }
   }
 
-  if (kind && (result.failed || result.skipped)) return result;
+  if (types && (result.failed || result.skipped)) return result;
 
   // Process deeper directories first. Keep the original postorder in the report.
   const levels = new Map<number, Step[]>();

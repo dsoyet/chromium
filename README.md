@@ -150,16 +150,16 @@ const plan = await flatten('/Movies', { raw: true, dryRun: true, overwrite: true
 console.table(plan.actions.filter(a => a.action === 'overwrite'))
 ```
 
-**按类型提取会将所有直属子目录连同剩余内容移入回收站，即使没有匹配文件。** 先核对目标和预览，执行期间不要并发修改目录。指定 `type`（视频 `video`、图片 `image`、压缩包 `archive`）并显式传入 `discardOthers: true`。按官方分类跨层查询，按名称再按文件 ID 的字符串顺序处理，来源用父目录 ID 标识。同名覆盖仍需 `overwrite: true`，仅替换同类型文件。跳过或移动失败时保留子目录。工作目录及其祖先始终受保护。
+**按类型提取会将所有直属子目录连同剩余内容移入回收站，即使没有匹配文件。** 先核对目标和预览，执行期间不要并发修改目录。指定非空数组 `types`（视频 `video`、图片 `image`、压缩包 `archive`，可任选一种或多种）并显式传入 `discardOthers: true`。单选也使用数组，例如 `types: ['video']`。收齐各分类的全部分页后按文件 ID 去重，按名称再按文件 ID 的字符串顺序统一批量处理，来源用父目录 ID 标识。同名覆盖仍需 `overwrite: true`，仅替换同类型文件。跳过或移动失败时保留子目录。工作目录及其祖先始终受保护。
 
 ```js
-const options = { type: 'video', discardOthers: true, overwrite: true }
+const options = { types: ['video', 'image'], discardOthers: true, overwrite: true }
 await flatten('/Movies', { ...options, dryRun: true })
 // 核对预览后单独执行
 await flatten('/Movies', options)
 ```
 
-实测从当前目录提取 3 个压缩包（1 个同名覆盖），回收 2 个含其他文件的直属目录。预览 2 次请求，执行 12 次（7 次 /files、2 次移动、1 次重命名、2 次回收，分别回收备份和整批子目录），不计建样和外部验收。
+实测从当前目录联合提取 1 个视频、1 张图片、3 个压缩包（1 个同名覆盖），回收 2 个直属目录及剩余内容。预览 4 次请求，执行 14 次（9 次 /files、2 次移动、1 次重命名、2 次回收，分别回收备份和整批子目录），不计建样和外部验收。
 
 `task live:flatten` 验证扁平化和批量接口。与 `task live` 一样使用已登录的 115 浏览器，在独立目录中真实读写。只对指定测试文件注入一次移动失败，验证备份恢复。部分复制测试用刚回收的测试 ID 替换一项，确认只有成功的副本被报告。测试会重新加载 Gallery 后台，避免复用旧版服务工作线程。
 

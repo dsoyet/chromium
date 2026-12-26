@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium, type Page, type Worker } from 'playwright';
 import { extension, galleryPage, galleryRunner } from '../scripts/runner';
+import type { FileType } from '../lib/drive';
 import type { createConsole } from '../lib/console';
 declare global {
   interface Window extends ReturnType<typeof createConsole> {}
@@ -187,29 +188,30 @@ async function testTyped(page: Page, worker: Worker) {
   await seed(page, b.id, 'two.zip');
   await seed(page, b.id, 'clip.mp4');
   await seed(page, deep.id, 'photo.jpg');
+  await seed(page, b.id, 'discard.txt');
   await page.evaluate(() => window.cd('typed'));
   const ls = (name: string) =>
     page.evaluate((n) => window.ls(n, { raw: true }), name);
   const keep = (await ls('.')).find((e) => e.name === 'keep.txt')!;
   const winner = (await ls('A/deep')).find((e) => e.name === 'same.zip')!;
-  const run = async (type: 'video' | 'image' | 'archive', dryRun: boolean) => {
+  const run = async (types: FileType[], dryRun: boolean) => {
     const stop = await countCalls(worker);
     try {
       return await page.evaluate(
-        ({ type, dryRun }) =>
+        ({ types, dryRun }) =>
           window.flatten({
-            type,
+            types,
             discardOthers: true,
             overwrite: true,
             dryRun,
             raw: true,
           }),
-        { type, dryRun },
+        { types, dryRun },
       );
     } finally {
       const calls = await stop();
-      console.log(type, dryRun ? 'preview' : 'extract', calls);
-      if (dryRun) assert.deepEqual(calls, { '/files': 2 });
+      console.log(types, dryRun ? 'preview' : 'extract', calls);
+      if (dryRun) assert.deepEqual(calls, { '/files': 1 + types.length });
       else {
         assert.equal(calls['/files/move'], 2);
         assert.equal(calls['/rb/delete'], 2);
@@ -217,14 +219,17 @@ async function testTyped(page: Page, worker: Worker) {
     }
   };
   for (const type of ['video', 'image'] as const)
-    assert.equal((await run(type, true)).moved, 1);
-  const plan = await run('archive', true);
-  assert.deepEqual([plan.moved, plan.overwritten, plan.removed], [3, 1, 2]);
-  assert.deepEqual((await run('archive', false)).actions, plan.actions);
+    assert.equal((await run([type], true)).moved, 1);
+  const all: FileType[] = ['archive', 'video', 'image'];
+  const plan = await run(all, true);
+  assert.deepEqual([plan.moved, plan.overwritten, plan.removed], [5, 1, 2]);
+  assert.deepEqual((await run(all, false)).actions, plan.actions);
   const files = await ls('.');
   assert.deepEqual(files.map((e) => e.name).sort(), [
+    'clip.mp4',
     'keep.txt',
     'one.zip',
+    'photo.jpg',
     'same.zip',
     'two.zip',
   ]);

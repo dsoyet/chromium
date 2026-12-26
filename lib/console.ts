@@ -288,18 +288,27 @@ export function createConsole(request: <T>(command: Command) => Promise<T>) {
         typeof options !== 'object' ||
         Array.isArray(options) ||
         Object.entries(options).some(([key, value]) =>
-          key === 'type'
-            ? typeof value !== 'string' || !Object.hasOwn(fileTypes, value)
+          key === 'types'
+            ? !Array.isArray(value) ||
+              !value.length ||
+              [...value].some(
+                (kind) =>
+                  typeof kind !== 'string' || !Object.hasOwn(fileTypes, kind),
+              )
             : !['dryRun', 'overwrite', 'raw', 'discardOthers'].includes(key) ||
               typeof value !== 'boolean',
         ) ||
-        (options.type !== undefined) !== (options.discardOthers === true)
+        (options.types !== undefined) !== (options.discardOthers === true)
       )
         throw Error(
-          'Expected boolean dryRun, overwrite, raw or discardOthers. Use type video, image or archive with discardOthers: true',
+          'Expected boolean dryRun, overwrite, raw or discardOthers. Use a non-empty types array (video, image, archive) with discardOthers: true',
         );
+      const settings = {
+        ...options,
+        types: options.types && [...new Set(options.types)],
+      };
       const target = await walk(path);
-      const result = await flattenDirectory(target, options, {
+      const result = await flattenDirectory(target, settings, {
         byType: (id, kind) => list(id, undefined, undefined, kind),
         list: (id, parentId) => list(id, undefined, parentId),
         move,

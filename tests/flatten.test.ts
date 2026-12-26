@@ -139,24 +139,30 @@ test('flatten preview reads 1151 files in two child pages', async () => {
 
 test('typed flatten requires explicit consent and never recycles after a lost batch response', async () => {
   const calls: string[] = [];
+  let failQuery = true;
   let moved = false;
   const files = [
+    { fid: '5', cid: '2', n: 'c.mp4' },
     { fid: '4', cid: '2', n: 'b.jpg' },
     { fid: '3', cid: '1', n: 'a.jpg' },
   ];
   const shell = createConsole(async <T>(cmd: Command) => {
     if (cmd.type === 'drive') {
-      calls.push(cmd.action);
       if (cmd.action === 'byType') {
-        assert.equal(cmd.kind, 'image');
+        calls.push(cmd.kind + cmd.offset);
+        if (failQuery && cmd.kind === 'image' && cmd.offset === 1)
+          throw Error('Page unavailable');
+        // One file overlaps the two paginated result sets.
+        const start = (cmd.kind === 'video' ? 0 : 1) + cmd.offset;
         return parsePage({
           state: true,
           count: 2,
-          data: files.slice(cmd.offset, cmd.offset + 1),
+          data: files.slice(start, start + 1),
         }) as T;
       }
       assert.equal(cmd.action, 'move');
-      assert.deepEqual(cmd.id, ['3', '4']);
+      calls.push(cmd.action);
+      assert.deepEqual(cmd.id, ['3', '4', '5']);
       moved = true;
       throw Error('Disconnected');
     }
@@ -171,17 +177,36 @@ test('typed flatten requires explicit consent and never recycles after a lost ba
       ],
     }) as T;
   });
-  await assert.rejects(shell.flatten({ type: 'image' }));
+  for (const invalid of [
+    { type: 'image' },
+    { types: [] },
+    { types: 'image' },
+    { types: ['video', 'audio'] },
+    { types: [null] },
+  ]) {
+    await assert.rejects(
+      shell.flatten({ ...invalid, discardOthers: true } as never),
+      /types array/,
+    );
+  }
+  await assert.rejects(shell.flatten({ types: ['image'] }));
   await assert.rejects(shell.flatten({ discardOthers: true }));
   assert.deepEqual(calls, []);
-  const result = await shell.flatten({
-    type: 'image',
+  const options = {
+    types: ['video', 'image', 'video'],
     discardOthers: true,
     raw: true,
-  });
-  assert.equal(result.failed, 2);
+  } as const;
+  const reads = ['list', 'video0', 'video1', 'image0', 'image1'];
+  await assert.rejects(shell.flatten(options), /Page unavailable/);
+  assert.deepEqual(calls, reads);
+  failQuery = false;
+  calls.length = 0;
+  const result = await shell.flatten(options);
+  assert.ok(moved);
+  assert.equal(result.failed, 3);
   assert.equal(result.removed, 0);
-  assert.deepEqual(calls, ['list', 'byType', 'byType', 'move']);
+  assert.deepEqual(calls, [...reads, 'move']);
 });
 
 test('typed flatten skips unrelated names and blocks cleanup on partial success', async () => {
@@ -205,7 +230,7 @@ test('typed flatten skips unrelated names and blocks cleanup on partial success'
     }) as T;
   });
   const options = {
-    type: 'video',
+    types: ['video'],
     discardOthers: true,
     overwrite: true,
     raw: true,
