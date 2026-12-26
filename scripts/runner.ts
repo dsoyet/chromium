@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { once } from 'node:events';
@@ -50,25 +51,24 @@ function checkBrowserClosed(executable: string) {
     const image = /^"([^"]+)"/.exec(line)?.[1];
     if (image && names.includes(image.toLowerCase()))
       throw new Error(
-        '115 Browser is already running. Close all 115 Browser windows and background processes, then run bun run dev again.',
+        '115 Browser is already running. Exit 115 Browser normally, including background processes, then retry.',
       );
   }
 }
 
-function browserProfile() {
-  const override = process.env.GALLERY_USER_DATA_DIR;
+function browserProfile(manual: boolean) {
+  const override = !manual && process.env.GALLERY_USER_DATA_DIR;
   const userData = override
     ? resolve(override)
     : resolve(process.env.LOCALAPPDATA!, '115Chrome', 'User Data');
   const state = resolve(userData, 'Local State');
   if (!statSync(state, { throwIfNoEntry: false })?.isFile())
-    throw new Error(
-      'Set GALLERY_USER_DATA_DIR to an existing 115 User Data directory.',
-    );
-  const profile: unknown =
-    process.env.GALLERY_PROFILE_DIRECTORY ||
-    JSON.parse(readFileSync(state, 'utf8')).profile?.last_used ||
-    'Default';
+    throw new Error('115 Browser User Data directory not found: ' + userData);
+  const profile: unknown = manual
+    ? 'Default'
+    : process.env.GALLERY_PROFILE_DIRECTORY ||
+      JSON.parse(readFileSync(state, 'utf8')).profile?.last_used ||
+      'Default';
   if (
     typeof profile !== 'string' ||
     /[\\/:]/.test(profile) ||
@@ -79,12 +79,40 @@ function browserProfile() {
     })?.isFile()
   )
     throw new Error(
-      'Set GALLERY_PROFILE_DIRECTORY to an existing profile folder name.',
+      manual
+        ? 'Existing 115 Browser Default profile required.'
+        : 'Set GALLERY_PROFILE_DIRECTORY to an existing profile folder name.',
     );
   return { userData, profile };
 }
 
-export function galleryRunner(extension: string): ExtensionRunner {
+export const extension = resolve('.output/chrome-mv3');
+
+// Chromium derives the unpacked extension ID from the absolute Windows path.
+const extensionId = createHash('sha256')
+  .update(extension, 'utf16le')
+  .digest('hex')
+  .slice(0, 32)
+  .replace(/./g, (x) => String.fromCharCode(97 + parseInt(x, 16)));
+export const galleryPage = 'chrome-extension://' + extensionId + '/local.html';
+
+export function browserArgs(
+  executable: string,
+  directory: string,
+  manual = false,
+) {
+  checkBrowserClosed(executable);
+  const { userData, profile } = browserProfile(manual);
+  return [
+    '--user-data-dir=' + userData,
+    '--profile-directory=' + profile,
+    '--load-extension=' + resolve(directory),
+    '--no-first-run',
+    '--no-default-browser-check',
+  ];
+}
+
+export function galleryRunner(directory: string): ExtensionRunner {
   const executable = findBrowser();
   const port = Number(process.env.GALLERY_CDP_PORT || 9335);
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
@@ -104,23 +132,17 @@ export function galleryRunner(extension: string): ExtensionRunner {
   return {
     async openBrowser() {
       if (child && child.exitCode === null) return;
-      checkBrowserClosed(executable);
-      const { userData, profile } = browserProfile();
+      const args = browserArgs(executable, directory);
       if (await debuggerUrl().catch(() => undefined))
         throw new Error('Gallery CDP port is already in use.');
       address = undefined;
-      const url = 'https://115.com/storage/allfiles';
       child = spawn(
         executable,
         [
-          '--user-data-dir=' + userData,
-          '--profile-directory=' + profile,
-          '--load-extension=' + resolve(extension),
+          ...args,
           '--remote-debugging-address=127.0.0.1',
           '--remote-debugging-port=' + port,
-          '--no-first-run',
-          '--no-default-browser-check',
-          '--app=' + url,
+          '--app=https://115.com/storage/allfiles',
         ],
         { stdio: 'ignore', windowsHide: false },
       );

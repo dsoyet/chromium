@@ -2,7 +2,19 @@
 
 在 Windows 上安装 Bun 和 115 浏览器。已验证 Bun 1.5.0 与 115 浏览器 Chromium 125.0.6422.61。项目通过 `bunfig.toml` 让 WXT、TypeScript 等命令使用 Bun，无需另装 Node.js 或 pnpm。
 
-## 开发
+## 人工交互测试
+
+安装依赖和 Task 后，正常退出 115 浏览器（包括后台进程），在项目根目录执行：
+
+```powershell
+task dev
+```
+
+任务会重新构建 `.output/chrome-mv3`，加载扩展并直接打开 Gallery 独立页。固定使用 `%LOCALAPPDATA%\115Chrome\User Data` 中已有的 `Default` Profile，复用日常登录状态，忽略 `GALLERY_USER_DATA_DIR` 和 `GALLERY_PROFILE_DIRECTORY`。检测到 115 浏览器仍在运行时，请正常退出后重试。
+
+命令结束后浏览器保持打开，可按 F12 测试 Console，测试结束后手动关闭浏览器。此命令不启动热更新服务或 CDP。修改代码后请关闭浏览器并重新执行 `task dev`。
+
+## 热更新开发
 
 ```powershell
 bun install

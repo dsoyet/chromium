@@ -108,6 +108,8 @@ bun run build
 
 ### 开发运行
 
+- `task dev` 用于人工交互测试。构建正式扩展，固定复用 `%LOCALAPPDATA%\115Chrome\User Data` 中已有的 `Default` Profile，加载本次构建并打开 Gallery 独立页。复用启动检查，浏览器占用时提示正常退出后重试。不创建测试 Profile，不修改或清理现有用户数据及其他扩展，不启动开发服务器或 CDP。任务结束后浏览器保持运行，由用户手动关闭。
+
 - `bun run dev` 启动 WXT 开发服务，自动加载扩展并启动 115 浏览器 App Mode。
 - 默认发现本机 115 浏览器，仅通过 `GALLERY_*` 项目环境变量指定可执行文件和必要的开发配置；不引入多套配置系统。
 - 默认复用日常 115 浏览器的 User Data 和 Profile，不创建独立开发 Profile。允许通过环境变量分别指定已有的 User Data 目录和 Profile 子目录。不得删除、重建或清理浏览器用户数据。

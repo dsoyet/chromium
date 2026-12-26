@@ -1,8 +1,6 @@
-import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
 import { chromium, type Page } from 'playwright';
-import { galleryRunner } from '../scripts/runner';
+import { extension, galleryPage, galleryRunner } from '../scripts/runner';
 import type { createConsole } from '../lib/console';
 declare global {
   interface Window extends ReturnType<typeof createConsole> {}
@@ -57,13 +55,6 @@ async function seed(page: Page, cid: string) {
   return filename;
 }
 
-const extension = resolve('.output/chrome-mv3');
-// Chromium derives the unpacked extension ID from the absolute Windows path.
-const extensionId = createHash('sha256')
-  .update(extension, 'utf16le')
-  .digest('hex')
-  .slice(0, 32)
-  .replace(/./g, (x) => String.fromCharCode(97 + parseInt(x, 16)));
 const runner = galleryRunner(extension);
 try {
   await runner.openBrowser();
@@ -72,7 +63,7 @@ try {
   );
   const context = browser.contexts()[0]!;
   const page = await context.newPage();
-  await page.goto('chrome-extension://' + extensionId + '/local.html');
+  await page.goto(galleryPage);
   assert.deepEqual(await page.evaluate(() => window.pwd()), {
     path: '/',
     id: '0',
