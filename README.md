@@ -16,7 +16,7 @@
 task dev
 ```
 
-任务会重新构建 `.output/chrome-mv3`，加载扩展并直接打开 Gallery 独立页。固定使用 `%LOCALAPPDATA%\115Chrome\User Data` 中已有的 `Default` Profile，复用日常登录状态，忽略 `GALLERY_USER_DATA_DIR` 和 `GALLERY_PROFILE_DIRECTORY`。检测到 115 浏览器仍在运行时，请正常退出后重试。
+任务会重新构建 `.output/chrome-mv3`，等待扩展注册完成后以 App Mode 打开 Gallery 独立页。固定使用 `%LOCALAPPDATA%\115Chrome\User Data` 中已有的 `Default` Profile，复用日常登录状态，忽略 `GALLERY_USER_DATA_DIR` 和 `GALLERY_PROFILE_DIRECTORY`。检测到 115 浏览器仍在运行时，请正常退出后重试。
 
 命令结束后浏览器保持打开，测试结束后手动关闭浏览器。此命令不启动热更新服务或 CDP。修改代码后请关闭浏览器并重新执行 `task dev`。
 

@@ -1,23 +1,57 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { setTimeout } from 'node:timers/promises';
+import { createInterface } from 'node:readline';
 import { browserArgs, extension, findBrowser, galleryPage } from './runner';
 
 const executable = findBrowser();
 const args = browserArgs(executable, extension, true);
-async function launch(target: string) {
-  const child = spawn(executable, [...args, target], {
-    stdio: 'ignore',
-    detached: true,
-  });
-  await once(child, 'spawn');
-  child.unref();
-  return child;
-}
 
-// Opening local.html during cold startup can race unpacked extension registration.
-const browser = await launch('--no-startup-window');
-await setTimeout(2000);
-if (browser.exitCode !== null)
-  throw Error('115 Browser exited before Gallery could open.');
-await launch(galleryPage);
+// Chromium 125's updater enumerates registered extensions, including unpacked
+// ones. Their MV3 workers need not be running during a windowless startup.
+const browser = spawn(
+  executable,
+  [
+    ...args,
+    '--no-startup-window',
+    '--enable-logging=stderr',
+    '--vmodule=extension_updater=2',
+  ],
+  { stdio: ['ignore', 'ignore', 'pipe'], detached: true },
+);
+const lines = createInterface({ input: browser.stderr });
+const id = new URL(galleryPage).hostname;
+try {
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(
+      () =>
+        reject(
+          Error(
+            'Timed out waiting for Gallery registration. Close 115 Browser before retrying.',
+          ),
+        ),
+      30000,
+    );
+    lines.once('close', () => {
+      clearTimeout(timeout);
+      reject(Error('115 Browser exited before Gallery could open.'));
+    });
+    browser.once('error', reject);
+    lines.on('line', (line) => {
+      if (
+        line.includes('extension_updater.cc') &&
+        line.includes('Extension ' + id + ' ')
+      )
+        resolve();
+    });
+  });
+} finally {
+  lines.close();
+  browser.stderr.destroy();
+  browser.unref();
+}
+const app = spawn(executable, [...args, '--app=' + galleryPage], {
+  stdio: 'ignore',
+  detached: true,
+});
+await once(app, 'spawn');
+app.unref();
